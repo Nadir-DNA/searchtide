@@ -44,6 +44,11 @@ ALTER TABLE bookings ADD COLUMN project_key TEXT;
 ALTER TABLE bookings ADD COLUMN project_id TEXT;
 UPDATE booking_types SET theme = '{"preset":"nadir","title":"Échange de 15 min avec Nadir","chooser":true}' WHERE slug = 'echange-15';`);
 
+migrate("2026-11-17-rdv-locio", `INSERT INTO booking_types (id, slug, host_id, project_id, name, description, duration_min, location_kind, location_value, min_notice_h, buffer_min, horizon_days, step_min, tz, rules, active, theme, created_at)
+SELECT lower(hex(randomblob(16))), 'locio-15', host_id, project_id, 'Échange de 15 min avec Locio', description, duration_min, location_kind, location_value, min_notice_h, buffer_min, horizon_days, step_min, tz, rules, 1,
+  '{"preset":"locio","title":"Échange de 15 min avec Locio","host":"Nadir Daoudi","tagline":"Locio prépare un service d’installation et de maintenance d’agents IA à Marseille. Échangeons sur votre besoin et sur les conditions d’une mise en place."}', created_at
+FROM booking_types WHERE slug = 'echange-15';`);
+
 type Row = Record<string, any>;
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/, DAY = /^\d{4}-\d{2}-\d{2}$/;
 const RESERVED = new Set(["c", "feed", "assets"]);
@@ -271,7 +276,7 @@ const PROJECT_KEYS = Object.keys(PROJECTS) as [string, ...string[]];
 const ASSETS: Record<string, string> = Object.fromEntries(["nadir.webp", "fundroad-mark.png", "fundroad-mark-white.png", "amens-mark.svg", "bricolage.woff2", "instrument-italic.woff2", "archivo.woff2", "geist.woff2", "plex-400.woff2", "plex-600.woff2"]
   .map((f) => [f, f.endsWith(".webp") ? "image/webp" : f.endsWith(".png") ? "image/png" : f.endsWith(".svg") ? "image/svg+xml" : "font/woff2"]));
 const themeFields = z.object({
-  preset: z.enum(["nadir"]), bg: z.string().regex(HEX), ink: z.string().regex(HEX), accent: z.string().regex(HEX), card: z.string().regex(HEX), side: z.string().regex(HEX),
+  preset: z.enum(["nadir", "locio"]), bg: z.string().regex(HEX), ink: z.string().regex(HEX), accent: z.string().regex(HEX), card: z.string().regex(HEX), side: z.string().regex(HEX),
   host: z.string().trim().max(80), tagline: z.string().trim().max(300), title: z.string().trim().max(100),
   portrait: z.enum(["nadir.webp"]), font: z.enum(FONT_KEYS), fonts: z.boolean(), chooser: z.boolean(),
 }).partial().strict();

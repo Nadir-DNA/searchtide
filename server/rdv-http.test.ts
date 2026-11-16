@@ -112,3 +112,17 @@ test("choix du projet : page unique à 5 thèmes, lien profond, projet et entrep
   const feed = await (await fetch(srv.base + feedUrl.replace(/^https?:\/\/[^/]+/, ""))).text();
   assert.match(feed, /SUMMARY:\[PRO\] Locio : Léa Martin/); assert.match(feed, /Entreprise : Atelier Demain/); assert.match(feed, /Tél. : 0600000000/);
 });
+
+test("page dédiée Locio : sans sélecteur, texte aligné sur le site, réservation possible", async () => {
+  const made = await admin("/api/rdv/types", "POST", { slug: "locio-15", name: "Échange de 15 min avec Locio", duration_min: 15, location_kind: "meet", location_value: "https://meet.google.com/loc-iooo", rules: everyDay, min_notice_h: 0,
+    theme: { preset: "locio", title: "Échange de 15 min avec Locio", host: "Nadir Daoudi", tagline: "Locio prépare un service d’installation et de maintenance d’agents IA à Marseille." } });
+  assert.equal(made.status, 201);
+  const page = await (await fetch(`${srv.base}/rdv/locio-15`)).text();
+  assert.doesNotMatch(page, /id="choose"|Changer de projet|prospectent|relancent vos devis|Fund Road|Searchtide|Amens/);
+  assert.match(page, /installation et de maintenance d’agents IA à Marseille/); assert.match(page, /Échange de 15 min avec <em>Locio<\/em>/);
+  assert.match(page, /--bg:#0b0c0e/);
+  const now = Date.now();
+  const { slots } = await (await fetch(`${srv.base}/rdv/locio-15/slots?from=${now}&to=${now + 3 * 864e5}`)).json() as { slots: number[] };
+  const r = await fetch(`${srv.base}/rdv/locio-15/book`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ start: slots[0], name: "Test Locio", email: "locio@exemple.fr" }) });
+  assert.equal(r.status, 201);
+});
