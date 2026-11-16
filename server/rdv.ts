@@ -294,7 +294,7 @@ const textOn = (bg: string, ink: string) => [ink, "#ffffff", "#0b0c0e"].sort((a,
 const cssVars = (th: Theme) => {
   const card = th.card || `color-mix(in srgb,${th.bg} 30%,#fff)`, side = th.side || `color-mix(in srgb,${th.bg} 70%,${th.card || "#fff"})`;
   const sideHex = th.side || (th.card ? th.bg : th.bg), dark = lum(th.bg) < 0.25;
-  return `--bg:${th.bg};--ink:${th.ink};--accent:${th.accent};--on:${textOn(th.accent, th.ink)};--card:${card};--side:${side};--side-ink:${th.side ? textOn(sideHex, th.ink) : th.ink};--err:${dark ? "#ff9b9b" : "#a32121"};--sans:${STACKS[th.font] ?? STACKS[""]};--serif:${th.font === "bricolage" ? `"Instrument Serif",Georgia,serif` : "Georgia,serif"};--num:${th.num};--r:${th.r}px;--R:${th.R}px;--pill:${th.pill}px;--dayr:${th.r < 8 ? "6px" : "50%"}`;
+  return `--bg:${th.bg};--ink:${th.ink};--accent:${th.accent};--on:${textOn(th.accent, th.ink)};--card:${card};--side:${side};--side-ink:${th.side ? textOn(sideHex, th.ink) : th.ink};--err:${dark ? "#ff9b9b" : "#a32121"};--sans:${STACKS[th.font] ?? STACKS[""]};--serif:${th.font === "bricolage" ? `"Instrument Serif",Georgia,serif` : "Georgia,serif"};--num:${th.num};--r:${th.r}px;--R:${th.R}px;--accent-text:${contrast(th.accent, th.card || "#ffffff") >= 3 ? th.accent : th.ink};--pill:${th.pill}px;--dayr:${th.r < 8 ? "6px" : "50%"}`;
 };
 function publicName(name: string, theme?: unknown) { return themeOf(theme).title || name.replace(/^\[PRO\]\s*/i, ""); }
 /** Thème d'une réservation : celui du projet choisi s'il y en a un, sinon celui du type de RDV. */
@@ -342,11 +342,19 @@ button:disabled{cursor:default}.primary:disabled{opacity:.65}
 .dow,.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .dow span{text-align:center;font-size:12px;font-weight:600;color:var(--muted);padding:4px 0}
 .days button{aspect-ratio:1;width:100%;min-width:0;padding:0;border:0;border-radius:var(--dayr,50%);background:none;color:color-mix(in srgb,var(--ink) 38%,var(--card));position:relative}
-.days button.has{background:var(--soft);color:var(--ink);font-weight:700}.days button.has:hover{background:var(--accent);color:var(--on)}
+.days button.has{background:var(--soft);color:var(--ink);font-weight:700}.days button.has:hover{background:var(--accent);color:var(--on);transform:scale(1.1)}
 .days button.on,.days button.on:hover{background:var(--ink);color:var(--card)}
 .days button.today::after{content:"";position:absolute;left:50%;bottom:6px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor}
-.hours{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;align-content:start}
-.hours button{padding:10px 4px;font-weight:600;font-variant-numeric:tabular-nums;font-family:var(--num)}.hours button.on{background:var(--ink);border-color:var(--ink);color:var(--card)}
+.wheelbox{position:relative;--ih:44px}
+.wheelbox::before{content:"";position:absolute;left:0;right:0;top:calc(var(--ih)*2);height:var(--ih);border-radius:var(--r);background:var(--soft);border:1.5px solid var(--accent);pointer-events:none}
+.wheel{position:relative;height:calc(var(--ih)*5);overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;padding:calc(var(--ih)*2) 0;border-radius:var(--r);touch-action:pan-y;cursor:grab;-webkit-mask-image:linear-gradient(transparent,#000 32%,#000 68%,transparent);mask-image:linear-gradient(transparent,#000 32%,#000 68%,transparent);user-select:none}
+.wheel::-webkit-scrollbar{display:none}.wheel.drag{cursor:grabbing}
+.opt{height:var(--ih);display:flex;align-items:center;justify-content:center;scroll-snap-align:center;font-weight:600;font-size:1rem;font-variant-numeric:tabular-nums;font-family:var(--num);opacity:.28;transform:scale(.86);transition:opacity .25s,transform .25s,color .25s}
+.opt[data-d="1"]{opacity:.6;transform:scale(.93)}.opt[data-d="2"]{opacity:.4;transform:scale(.89)}.opt[data-d="0"]{opacity:1;transform:scale(1.25);font-weight:700;color:var(--accent-text)}
+.wheel:not(.plain) .opt:hover:not([data-d="0"]){opacity:.85}
+.wheel.plain{height:auto;padding:0;overflow:visible;-webkit-mask-image:none;mask-image:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;scroll-snap-type:none;cursor:default}
+.wheel.plain .opt{opacity:1;transform:none;border:1.5px solid var(--line);border-radius:var(--r);cursor:pointer;background:var(--card);color:var(--ink)}.wheel.plain .opt:hover{border-color:var(--accent);background:var(--soft)}
+.wheelbox.plainbox::before,.wheelbox.plainbox+.slotgo{display:none}.slotgo{margin-top:12px;width:100%}
 .tz{font-size:13px;margin:6px 0 0}
 form{display:grid;gap:14px;margin-top:6px}.sum{margin:0;padding:12px 14px;border-radius:var(--r);background:var(--soft);font-weight:600}
 label{display:block;font-size:14px;font-weight:600}label small{font-weight:400;color:var(--muted)}
@@ -354,13 +362,16 @@ input,textarea{display:block;width:100%;font:inherit;color:var(--ink);background
 input:hover,textarea:hover{border-color:color-mix(in srgb,var(--ink) 40%,var(--bg))}input:focus,textarea:focus{border-color:var(--ink)}textarea{resize:vertical;min-height:84px}
 .cols{display:grid;gap:14px}.legal{margin:0;font-size:13px;color:var(--muted)}
 .err{margin:0;color:var(--err);font-weight:600}.err:empty{display:none}.hp{position:absolute;left:-9999px}
-.done{text-align:center;padding:12px 0}.done:focus{outline:0}.check{width:56px;height:56px;margin:0 auto 12px;border-radius:50%;background:var(--accent);color:var(--on);display:grid;place-items:center}.check svg{width:28px;height:28px}
+.done{text-align:center;padding:12px 0}.done:focus{outline:0}.done:not([hidden]) .check{animation:pop .55s cubic-bezier(.2,1.4,.4,1) both}.check path{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .45s .3s ease-out forwards}
+.check{width:56px;height:56px;margin:0 auto 12px;border-radius:50%;background:var(--accent);color:var(--on);display:grid;place-items:center}.check svg{width:28px;height:28px}
 .when{margin:8px 0 2px;font-size:1.15rem;font-weight:650}.actions{display:grid;gap:10px;margin:22px auto 0;max-width:320px}
 [hidden]{display:none!important}
+@keyframes pop{0%{transform:scale(.4);opacity:0}100%{transform:scale(1);opacity:1}}@keyframes draw{to{stroke-dashoffset:0}}@keyframes fadein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+#pick:not([hidden]),#form:not([hidden]),#choose:not([hidden]),.done:not([hidden]){animation:fadein .35s ease-out}.pcard{animation:rise .5s ease-out both;animation-delay:calc(var(--i,0)*70ms)}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media(min-width:760px){.wrap{padding:48px 24px}.frame{grid-template-columns:300px minmax(0,1fr)}.frame.solo{display:block}.profile{border-bottom:0;border-right:1px solid var(--line);padding:36px 28px}.main{padding:36px}.avatar{width:88px;height:88px}}
 @container (min-width:500px){.picker{grid-template-columns:minmax(0,1fr) 190px;gap:28px}.cols{grid-template-columns:1fr 1fr}.cards{grid-template-columns:1fr 1fr}.pcard:last-child:nth-child(odd){grid-column:1/-1}}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}`;
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.check path{stroke-dashoffset:0}}`;
 /** Dérivés communs à tous les thèmes (--line, --muted, --soft suivent le fond et l'encre courants). */
 const DERIVED = `:root,html[data-p]{--muted:color-mix(in srgb,var(--ink) 74%,var(--card));--line:color-mix(in srgb,var(--ink) 15%,var(--bg));--soft:color-mix(in srgb,var(--accent) 16%,var(--card))}`;
 const shell = (title: string, th: Theme, body: string, script = "", opts: { chooser?: boolean; key?: string } = {}) => `<!doctype html><html lang="fr"${opts.chooser ? ` data-p="${h(opts.key)}"` : th.font === "bricolage" ? " data-serif" : ""}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="${th.bg}"><title>${h(title)}</title>
@@ -370,7 +381,7 @@ const ICON = {
   clock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
   video: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>`,
   phone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>`,
-  ok: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>`,
+  ok: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="m5 12.5 4.5 4.5L19 7"/></svg>`,
 };
 /** Logo d'un projet : `side` pour la colonne de présentation (fond de la charte), `card` pour les cartes de choix. */
 function logoHtml(key: string, where: "side" | "card") {
@@ -393,7 +404,7 @@ function profileHtml(th: Theme, title: string, t: Row, eyebrow = "", chooser = f
     <ul class="facts">${t.duration_min ? `<li>${ICON.clock}<span>${t.duration_min} min</span></li>` : ""}<li>${t.location_kind === "phone" ? ICON.phone : ICON.video}<span>${h(KINDS[t.location_kind])}</span></li></ul>${text ? `<p class="tag">${h(text)}</p>` : ""}${chooser ? `<div class="deco" aria-hidden="true">${["#2fd4b8", "#9b7bff", "#ff6a00", "#ff4f9a", "#3b82f6"].map((c) => `<i style="background:${c}"></i>`).join("")}</div>` : ""}</aside>`;
 }
 const chooseHtml = (hidden: boolean) => `<div id="choose"${hidden ? " hidden" : ""}><h2>Pour quel projet souhaitez-vous ce rendez-vous ?</h2><p class="muted tz">Choisissez celui qui vous concerne : la suite s'adapte.</p>
-  <div class="cards">${["locio", "fundroad", "searchtide", "amens", "nadir"].map((k) => `<button type="button" class="pcard" data-k="${k}">${logoHtml(k, "card").replace('class="logo"', `class="logo${k === "fundroad" ? "" : ""}"`)}<b>${h(PROJECTS[k].name)}</b>${blurbsVisible() ? `<p>${h(PROJECTS[k].blurb)}</p>` : ""}</button>`).join("")}</div></div>`;
+  <div class="cards">${["locio", "fundroad", "searchtide", "amens", "nadir"].map((k) => `<button type="button" class="pcard" data-k="${k}" style="--i:${["locio", "fundroad", "searchtide", "amens", "nadir"].indexOf(k)}">${logoHtml(k, "card").replace('class="logo"', `class="logo${k === "fundroad" ? "" : ""}"`)}<b>${h(PROJECTS[k].name)}</b>${blurbsVisible() ? `<p>${h(PROJECTS[k].blurb)}</p>` : ""}</button>`).join("")}</div></div>`;
 
 function bookingPage(t: Row, project: Row | undefined, reschedule: Row | undefined, wanted = "") {
   const th = themeOf(t.theme, project?.color), title = publicName(t.name, t.theme), chooser = th.chooser;
@@ -403,7 +414,7 @@ function bookingPage(t: Row, project: Row | undefined, reschedule: Row | undefin
   <main class="main">${chooser ? chooseHtml(!!key) : ""}<div id="pick"${chooser && !key ? " hidden" : ""}>${chooser ? `<button type="button" class="link" id="change">← Changer de projet</button>` : ""}<h2>Choisissez un créneau</h2>${reschedule ? `<p class="note">Vous déplacez le rendez-vous du ${h(when(reschedule.start_ts, t.tz))}.</p>` : ""}<p class="muted tz" id="tz"></p><p class="err" id="pickErr" role="alert"></p>
     <div class="picker" id="cal"><div><div class="calhead"><button type="button" id="prev" aria-label="Mois précédent">‹</button><strong id="month" aria-live="polite"></strong><button type="button" id="next" aria-label="Mois suivant">›</button></div>
       <div class="dow" aria-hidden="true"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div><div id="days" class="days" role="group" aria-label="Calendrier mensuel"></div></div>
-      <div><h3 id="dayLabel"></h3><div id="slots" class="hours" role="group" aria-label="Horaires"></div></div></div>
+      <div><h3 id="dayLabel"></h3><div class="wheelbox" id="wbox"><div id="slots" class="wheel" role="listbox" tabindex="0" aria-label="Horaires disponibles : flèches haut et bas pour choisir, Entrée pour valider"></div></div><button type="button" class="primary slotgo" id="slotGo">Confirmer ce créneau</button></div></div>
     <p id="none" class="muted" hidden>Aucun créneau disponible pour le moment.</p></div>
     <form id="form" hidden><button type="button" class="link" id="back">← Changer de créneau</button><h2>Vos coordonnées</h2><p class="sum" id="chosen"></p>
       <label>Prénom et nom<input name="name" required maxlength="100" autocomplete="name"></label><label>E-mail<input name="email" type="email" required maxlength="200" autocomplete="email"></label>
@@ -425,11 +436,26 @@ $("month").textContent=month.toLocaleDateString("fr-FR",{month:"long",year:"nume
 for(let i=0;i<off;i++)box.append(document.createElement("span"));
 for(let d=1;d<=last;d++){const k=key(y,m,d),b=document.createElement("button");b.type="button";b.textContent=d;b.dataset.k=k;b.setAttribute("aria-label",new Date(y,m,d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})+(grouped[k]?"":" : aucun créneau"));
 if(k===today)b.classList.add("today");if(grouped[k]){b.classList.add("has");b.onclick=()=>pickDay(k)}else b.disabled=true;if(k===selDay){b.classList.add("on");b.setAttribute("aria-pressed","true")}box.append(b)}}
+const plain=!(window.CSS&&CSS.supports("scroll-snap-type","y mandatory"))||/[?&]liste=1/.test(location.search);
+const W=$("slots"),clamp=(i,n)=>Math.max(0,Math.min(n-1,i)),behav=()=>matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth";
+let list=[],idx=0,raf=0,drag=null;
+if(plain){W.classList.add("plain");$("wbox").classList.add("plainbox");W.removeAttribute("tabindex");W.setAttribute("aria-label","Horaires disponibles");$("slotGo").hidden=true}
+const ih=()=>(W.firstElementChild&&W.firstElementChild.offsetHeight)||44;
+function mark(i){idx=i;[...W.children].forEach((o,j)=>{o.dataset.d=Math.min(Math.abs(j-i),3);o.setAttribute("aria-selected",j===i?"true":"false")});if(W.children[i])W.setAttribute("aria-activedescendant",W.children[i].id)}
+function go(i,b){i=clamp(i,list.length);mark(i);W.scrollTo({top:i*ih(),behavior:b||behav()})}
 function pickDay(k){selDay=k;for(const b of $("days").querySelectorAll("button")){const on=b.dataset.k===k;b.classList.toggle("on",on);on?b.setAttribute("aria-pressed","true"):b.removeAttribute("aria-pressed")}
-const [y,m,d]=k.split("-").map(Number);$("dayLabel").textContent=new Date(y,m-1,d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"});const box=$("slots");box.replaceChildren();
-for(const s of grouped[k]){const c=document.createElement("button");c.type="button";c.textContent=fmtHour(s);if(s===chosen)c.classList.add("on");c.onclick=()=>choose(s);box.append(c)}}
+const [y,m,d]=k.split("-").map(Number);$("dayLabel").textContent=new Date(y,m-1,d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"});
+list=grouped[k];W.replaceChildren();list.forEach((s,i)=>{const o=document.createElement("div");o.id="o"+i;o.className="opt";o.setAttribute("role","option");o.dataset.ts=s;o.textContent=fmtHour(s);o.onclick=()=>{if(plain)choose(s);else if(!W.dataset.moved)go(i)};W.append(o)});
+const at=Math.max(0,list.indexOf(chosen));mark(at);if(!plain)W.scrollTop=at*ih()}
+W.addEventListener("scroll",()=>{if(plain)return;cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{const i=clamp(Math.round(W.scrollTop/ih()),list.length);if(i!==idx)mark(i)})});
+W.addEventListener("keydown",e=>{if(plain)return;const m={ArrowDown:idx+1,ArrowUp:idx-1,PageDown:idx+3,PageUp:idx-3,Home:0,End:list.length-1}[e.key];if(m!==undefined){e.preventDefault();go(m)}else if(e.key==="Enter"){e.preventDefault();choose(list[idx])}});
+W.addEventListener("pointerdown",e=>{if(plain||e.pointerType!=="mouse"||e.button!==0)return;drag={y:e.clientY,top:W.scrollTop};delete W.dataset.moved;W.style.scrollSnapType="none";W.classList.add("drag");W.setPointerCapture(e.pointerId)});
+W.addEventListener("pointermove",e=>{if(!drag)return;const dy=e.clientY-drag.y;if(Math.abs(dy)>4)W.dataset.moved="1";W.scrollTop=drag.top-dy});
+const endDrag=()=>{if(!drag)return;drag=null;W.style.scrollSnapType="";W.classList.remove("drag");go(clamp(Math.round(W.scrollTop/ih()),list.length));setTimeout(()=>delete W.dataset.moved)};
+W.addEventListener("pointerup",endDrag);W.addEventListener("pointercancel",endDrag);
+$("slotGo").onclick=()=>choose(list[idx]);
 function choose(s){chosen=s;$("chosen").textContent=fmtLong(s)+" à "+fmtHour(s);$("pick").hidden=true;$("form").hidden=false;$("pickErr").textContent="";$("form").elements.name.focus()}
-$("back").onclick=()=>{$("form").hidden=true;$("pick").hidden=false;pickDay(selDay);($("slots").querySelector(".on")||$("slots").firstChild)?.focus()};
+$("back").onclick=()=>{$("form").hidden=true;$("pick").hidden=false;pickDay(selDay);W.focus()};
 $("prev").onclick=()=>{month.setMonth(month.getMonth()-1);render()};$("next").onclick=()=>{month.setMonth(month.getMonth()+1);render()};
 async function load(){let j;try{const r=await fetch("/rdv/"+slug+"/slots?from="+Date.now()+"&to="+(Date.now()+${t.horizon_days} * 864e5));j=await r.json();if(!r.ok)throw 0}catch{$("none").textContent="Impossible de charger les créneaux. Rechargez la page.";$("none").hidden=false;$("cal").hidden=true;return}
 const slots=j.slots.sort((a,b)=>a-b),g={};for(const s of slots)(g[dayKey(s)]??=[]).push(s);grouped=g;$("none").hidden=slots.length>0;$("cal").hidden=!slots.length;if(!slots.length)return;
