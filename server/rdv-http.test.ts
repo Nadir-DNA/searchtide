@@ -22,6 +22,7 @@ test("parcours complet : type, page, créneaux, réservation, flux iCal, annulat
 
   const page = await (await fetch(`${srv.base}/rdv/appel`)).text();
   assert.match(page, /Appel &lt;b&gt;/); assert.ok(!page.includes("Appel <b>"), "le nom est échappé");
+  assert.match(page, /Calendrier mensuel/); assert.ok(!page.includes("Nadir Daoudi"), "sans thème, aucun hôte n'est affiché");
 
   const now = Date.now();
   const { slots } = await (await fetch(`${srv.base}/rdv/appel/slots?from=${now}&to=${now + 3 * 864e5}`)).json() as { slots: number[] };
@@ -50,4 +51,33 @@ test("parcours complet : type, page, créneaux, réservation, flux iCal, annulat
   assert.equal((await fetch(srv.base + manage + "/cancel", { method: "POST" })).status, 409);
   const again = await (await fetch(`${srv.base}/rdv/appel/slots?from=${now}&to=${now + 3 * 864e5}`)).json() as { slots: number[] };
   assert.ok(again.slots.includes(slots[0]), "le créneau est libéré");
+});
+
+test("thème : identité de l'hôte, titre public sans [PRO], texte unique, polices et portrait, .ics client", async () => {
+  const bad = await admin("/api/rdv/types", "POST", { slug: "theme-x", name: "X", duration_min: 15, location_kind: "phone", theme: { accent: "rouge" } });
+  assert.equal(bad.status, 400, "couleur invalide refusée");
+  const made = await admin("/api/rdv/types", "POST", { slug: "echange", name: "[PRO] Échange 15 min", description: "Échange de 15 minutes en visio.", duration_min: 15, location_kind: "meet", location_value: "https://meet.google.com/abc-defg", rules: everyDay, min_notice_h: 0,
+    theme: { preset: "nadir", title: "Échange de 15 min avec Nadir" } });
+  assert.equal(made.status, 201);
+  const page = await (await fetch(`${srv.base}/rdv/echange`)).text();
+  assert.ok(!page.includes("[PRO]"), "le tag interne reste invisible"); assert.match(page, /Nadir Daoudi/); assert.match(page, /avec <em>Nadir<\/em>/);
+  assert.match(page, /#ff5a36/i); assert.match(page, /Un échange en visio/); assert.ok(!page.includes("Échange de 15 minutes en visio"), "un seul texte de présentation");
+  const asset = await fetch(`${srv.base}/rdv/assets/nadir.webp`); assert.equal(asset.status, 200); assert.equal(asset.headers.get("content-type"), "image/webp");
+  assert.equal((await fetch(`${srv.base}/rdv/assets/bricolage.woff2`)).status, 200);
+  assert.equal((await fetch(`${srv.base}/rdv/assets/..%2Frdv.ts`)).status, 404, "seuls les fichiers du thème sont servis");
+  assert.equal((await fetch(`${srv.base}/rdv/assets/inconnu.png`)).status, 404);
+  assert.equal((await admin("/api/rdv/types", "POST", { slug: "assets", name: "X", duration_min: 15, location_kind: "phone" })).status, 400, "identifiant réservé");
+
+  const now = Date.now();
+  const { slots } = await (await fetch(`${srv.base}/rdv/echange/slots?from=${now}&to=${now + 3 * 864e5}`)).json() as { slots: number[] };
+  const ok = await fetch(`${srv.base}/rdv/echange/book`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ start: slots[0], name: "Léa", email: "lea@exemple.fr" }) });
+  assert.equal(ok.status, 201);
+  const j = await ok.json() as { manage: string; ics: string; meet: string };
+  assert.equal(j.meet, "https://meet.google.com/abc-defg"); assert.equal(j.ics, `${j.manage}/ics`);
+  const ics = await fetch(srv.base + j.ics); assert.equal(ics.status, 200); assert.match(ics.headers.get("content-type")!, /text\/calendar/);
+  const body = await ics.text(); assert.match(body, /SUMMARY:Échange de 15 min avec Nadir/); assert.ok(!body.includes("[PRO]"));
+  assert.match(await (await fetch(srv.base + j.manage)).text(), /Échange de 15 min avec Nadir/);
+  assert.equal((await fetch(`${srv.base}/rdv/c/inconnu/ics`)).status, 404);
+  assert.equal((await fetch(srv.base + j.manage + "/cancel", { method: "POST" })).status, 200);
+  assert.equal((await fetch(srv.base + j.ics)).status, 404, "RDV annulé : plus d'invitation");
 });

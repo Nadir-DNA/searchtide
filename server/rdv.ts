@@ -5,6 +5,7 @@ import type { Hono } from "hono";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { readFileSync } from "node:fs";
 import { db } from "./db.ts";
 import "./projects.ts";
 import { migrate } from "./migrations.ts";
@@ -35,10 +36,13 @@ CREATE TABLE bookings (
 CREATE INDEX bookings_start ON bookings(start_ts);
 `);
 migrate("2026-11-13-rdv-meet", "ALTER TABLE bookings ADD COLUMN location_override TEXT");
+// Thème de la page publique (JSON : accent, hôte, texte…) ; la page déjà diffusée garde son lien et prend l'identité de nadirdaoudi.com
+migrate("2026-11-16-rdv-theme", `ALTER TABLE booking_types ADD COLUMN theme TEXT;
+UPDATE booking_types SET theme = '{"preset":"nadir","title":"Échange de 15 min avec Nadir"}' WHERE slug = 'echange-15';`);
 
 type Row = Record<string, any>;
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/, DAY = /^\d{4}-\d{2}-\d{2}$/;
-const RESERVED = new Set(["c", "feed"]);
+const RESERVED = new Set(["c", "feed", "assets"]);
 const KINDS: Record<string, string> = { meet: "Google Meet", teams: "Microsoft Teams", zoom: "Zoom", phone: "Téléphone", other: "Autre" };
 const baseUrl = () => process.env.PUBLIC_URL ?? "";
 const validTz = (tz: string) => { try { new Intl.DateTimeFormat("fr", { timeZone: tz }); return true; } catch { return false; } };
@@ -74,7 +78,7 @@ const bookingFields = z.object({
   phone: z.string().trim().max(40).default(""), message: z.string().trim().max(2000).default(""),
   tz: z.string().refine(validTz).optional(), reschedule: z.string().max(100).optional(), website: z.string().max(200).optional(),
 });
-const joined = "SELECT b.*, t.name AS type_name, t.slug, t.location_kind, t.location_value, t.duration_min, t.tz, t.project_id, p.name AS project_name, p.color AS project_color FROM bookings b JOIN booking_types t ON t.id = b.type_id LEFT JOIN projects p ON p.id = t.project_id";
+const joined = "SELECT b.*, t.name AS type_name, t.slug, t.location_kind, t.location_value, t.duration_min, t.tz, t.project_id, t.theme, p.name AS project_name, p.color AS project_color FROM bookings b JOIN booking_types t ON t.id = b.type_id LEFT JOIN projects p ON p.id = t.project_id";
 const byId = (id: string) => db.prepare(`${joined} WHERE b.id = ?`).get(id) as Row | undefined;
 const byToken = (token: string) => db.prepare(`${joined} WHERE b.token = ?`).get(token) as Row | undefined;
 
@@ -115,13 +119,13 @@ const link = (b: Row) => b.location_override || b.location_value;
 const where = (b: Row) => link(b) || (b.location_kind === "meet" ? "lien communiqué avant le rendez-vous" : "");
 const place = (b: Row) => link(b) || KINDS[b.location_kind] || "";
 
-export function ics(list: Row[], method: "PUBLISH" | "REQUEST" | "CANCEL" | "STORE", host = ""): string {
+export function ics(list: Row[], method: "PUBLISH" | "REQUEST" | "CANCEL" | "STORE", host = "", publicTitle = false): string {
   // STORE : ressource CalDAV, qui ne doit pas porter de METHOD (RFC 4791 §4.1)
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Searchtide//Rendez-vous//FR", "CALSCALE:GREGORIAN", ...(method === "STORE" ? [] : [`METHOD:${method}`]), "X-WR-CALNAME:Rendez-vous Searchtide"];
   for (const b of list) {
     const cancelled = b.status === "cancelled";
     lines.push("BEGIN:VEVENT", `UID:${b.id}@searchtide`, `DTSTAMP:${stamp(b.cancelled_at ?? b.created_at)}`, `DTSTART:${stamp(b.start_ts)}`, `DTEND:${stamp(b.end_ts)}`,
-      `SUMMARY:${esc(`${b.type_name} — ${b.name}`)}`,
+      `SUMMARY:${esc(`${publicTitle ? publicName(b.type_name, b.theme) : b.type_name} — ${b.name}`)}`,
       `DESCRIPTION:${esc([`${KINDS[b.location_kind]} : ${where(b)}`, b.phone && `Tél. : ${b.phone}`, `E-mail : ${b.email}`, b.message].filter(Boolean).join("\n"))}`,
       `LOCATION:${esc(place(b))}`, `STATUS:${cancelled ? "CANCELLED" : "CONFIRMED"}`, `SEQUENCE:${cancelled ? 1 : 0}`);
     if (host) lines.push(`ORGANIZER:mailto:${host}`);
@@ -146,14 +150,14 @@ export async function notify(b: Row, kind: "created" | "cancelled", opts: { tran
   const hostTo = process.env.RDV_NOTIFY_TO || mail?.to || "";
   const manage = `${baseUrl()}/rdv/c/${b.token}`;
   const cancelled = kind === "cancelled", method = cancelled ? "CANCEL" : "REQUEST";
-  const msg = (to: string, subject: string, text: string, tz: string) => transport.sendMail({
-    from, to, subject, text: text.replaceAll("{quand}", when(b.start_ts, tz)), icalEvent: { method, content: ics([b], method, hostTo || from) },
+  const msg = (to: string, subject: string, text: string, tz: string, publicTitle = false) => transport.sendMail({
+    from, to, subject, text: text.replaceAll("{quand}", when(b.start_ts, tz)), icalEvent: { method, content: ics([b], method, hostTo || from, publicTitle) },
   });
   try {
     const detail = `${b.type_name}\n${KINDS[b.location_kind]} : ${where(b)}`;
-    await msg(b.email, cancelled ? `Rendez-vous annulé : ${b.type_name}` : `Rendez-vous confirmé : ${b.type_name}`,
+    await msg(b.email, cancelled ? `Rendez-vous annulé : ${publicName(b.type_name, b.theme)}` : `Rendez-vous confirmé : ${publicName(b.type_name, b.theme)}`,
       cancelled ? `Bonjour ${b.name},\n\nVotre rendez-vous du {quand} est annulé.\n\nReprendre un créneau : ${baseUrl()}/rdv/${b.slug}`
-        : `Bonjour ${b.name},\n\nVotre rendez-vous est confirmé : {quand}.\n${detail}\n\nL'invitation est jointe : elle s'ajoute à votre agenda.\nAnnuler ou déplacer : ${manage}`, b.client_tz ?? b.tz);
+        : `Bonjour ${b.name},\n\nVotre rendez-vous est confirmé : {quand}.\n${publicName(b.type_name, b.theme)}\n${KINDS[b.location_kind]} : ${where(b)}\n\nL'invitation est jointe : elle s'ajoute à votre agenda.\nAnnuler ou déplacer : ${manage}`, b.client_tz ?? b.tz, true);
     if (hostTo) await msg(hostTo, `${cancelled ? "RDV annulé" : "Nouveau RDV"} : ${b.name} — ${b.type_name}`,
       `${cancelled ? "Annulé" : "Réservé"} : {quand}\n${detail}\n\n${b.name} <${b.email}>${b.phone ? `\nTél. : ${b.phone}` : ""}${b.message ? `\n\n${b.message}` : ""}`, b.tz);
     return { sent: true };
@@ -215,48 +219,150 @@ export const after = async (b: Row, kind: "created" | "cancelled", opts: { trans
   return notify(meet ? byId(b.id) ?? b : b, kind, opts);
 };
 
+// ── Thème de la page publique (réutilisable par type de RDV : accent, fond, encre, hôte, texte, portrait) ──
+type Theme = { bg: string; ink: string; accent: string; host: string; tagline: string; title: string; portrait: string; fonts: boolean };
+const HEX = /^#[0-9a-f]{6}$/i;
+const PRESETS: Record<string, Partial<Theme>> = {
+  // Identité de nadirdaoudi.com : papier, encre, tomate ; Bricolage Grotesque et Instrument Serif ; pose publiée sur le site
+  nadir: { bg: "#f4eee3", ink: "#14213d", accent: "#ff5a36", host: "Nadir Daoudi", tagline: "Un échange en visio pour voir si notre outil vous convient.", portrait: "nadir.webp", fonts: true },
+};
+const ASSETS: Record<string, string> = { "nadir.webp": "image/webp", "bricolage.woff2": "font/woff2", "instrument-italic.woff2": "font/woff2" };
+const themeFields = z.object({
+  preset: z.enum(["nadir"]), bg: z.string().regex(HEX), ink: z.string().regex(HEX), accent: z.string().regex(HEX),
+  host: z.string().trim().max(80), tagline: z.string().trim().max(300), title: z.string().trim().max(100),
+  portrait: z.enum(["nadir.webp"]), fonts: z.boolean(),
+}).partial().strict();
+function themeOf(raw: unknown, projectColor = ""): Theme {
+  let stored: Record<string, any> = {};
+  try { stored = themeFields.parse(JSON.parse(String(raw || "{}"))); } catch { /* thème illisible : valeurs par défaut */ }
+  const base: Theme = { bg: "#f5f6f8", ink: "#182235", accent: HEX.test(projectColor) ? projectColor : "#2563eb", host: "", tagline: "", title: "", portrait: "", fonts: false, ...PRESETS[stored.preset] };
+  return { ...base, ...Object.fromEntries(Object.entries(stored).filter(([k]) => k !== "preset")) } as Theme;
+}
+const lum = (hex: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+/** Texte posé sur la couleur d'accent : l'encre ou le blanc, selon le meilleur contraste. */
+const onAccent = (th: Theme) => contrast(th.accent, th.ink) >= contrast(th.accent, "#ffffff") ? th.ink : "#ffffff";
+function publicName(name: string, theme?: unknown) { return themeOf(theme).title || name.replace(/^\[PRO\]\s*/i, ""); }
+
 // ── Pages publiques (rendues côté serveur, sans framework) ──
 const h = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const CSS = `:root{--bg:#fff;--ink:#111;--muted:#667;--line:#dde;--card:#f7f7fa}@media(prefers-color-scheme:dark){:root{--bg:#0e0f12;--ink:#eee;--muted:#99a;--line:#2a2c33;--card:#17181c}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:640px;margin:0 auto;padding:32px 16px}
-h1{font-weight:500;margin:.2em 0}.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-top:20px}
-button,.btn{font:inherit;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:8px 14px;cursor:pointer;text-decoration:none;display:inline-block}
-button.on,.primary{background:var(--accent);border-color:var(--accent);color:#fff}.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-label{display:block;margin-top:12px;font-size:14px}input,textarea{display:block;width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px;margin-top:4px}
-#days{max-height:9.5rem;overflow:auto}.err{color:#c0392b}.hp{position:absolute;left:-9999px}`;
-const shell = (title: string, accent: string, body: string, script = "") => `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${h(title)}</title>
-<style>${CSS}:root{--accent:${/^#[0-9a-f]{3,8}$/i.test(accent) ? accent : "#2563eb"}}</style><body><main>${body}</main>${script ? `<script>${script}</script>` : ""}</body></html>`;
+const FONTS = `@font-face{font-family:"Bricolage Grotesque";font-weight:200 800;font-display:swap;src:url(/rdv/assets/bricolage.woff2) format("woff2")}@font-face{font-family:"Instrument Serif";font-style:italic;font-weight:400;font-display:swap;src:url(/rdv/assets/instrument-italic.woff2) format("woff2")}`;
+const CSS = `*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+:root{--card:color-mix(in srgb,var(--bg) 30%,#fff);--muted:color-mix(in srgb,var(--ink) 74%,var(--bg));--line:color-mix(in srgb,var(--ink) 15%,var(--bg));--soft:color-mix(in srgb,var(--accent) 16%,var(--card));--sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--serif:Georgia,serif}
+.wrap{min-height:100vh;display:flex;justify-content:center;align-items:flex-start;padding:12px}
+.frame{width:100%;max-width:980px;background:var(--card);border:1px solid var(--line);border-radius:24px;box-shadow:0 24px 48px -28px color-mix(in srgb,var(--ink) 35%,transparent);overflow:hidden;display:grid;animation:rise .4s ease-out both}
+.frame.solo{max-width:560px;margin-top:24px}
+.profile{padding:22px 20px;background:color-mix(in srgb,var(--bg) 70%,var(--card));border-bottom:1px solid var(--line)}
+.main{padding:22px 20px;container-type:inline-size;min-width:0}
+.who{display:flex;align-items:center;gap:14px}
+.avatar{width:72px;height:72px;border-radius:50%;object-fit:cover;object-position:50% 5%;background:#ebe2d2;border:2px solid var(--card);box-shadow:0 0 0 1px var(--line);flex:none}
+.who b{display:block;font-weight:600}.who span,.muted{color:var(--muted)}.who span{font-size:14px}
+h1{margin:18px 0 6px;font-size:clamp(1.7rem,1.3rem + 1.6vw,2.3rem);line-height:1.1;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
+h1 em{font-family:var(--serif);font-weight:400;font-size:1.12em;letter-spacing:0}
+h2{margin:0 0 4px;font-size:1.25rem;font-weight:650;letter-spacing:-.01em}h3{margin:0 0 10px;font-size:15px;font-weight:600}h3::first-letter,.calhead strong::first-letter,.when::first-letter{text-transform:uppercase}
+.facts{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px;color:var(--muted)}.facts li{display:flex;gap:10px;align-items:center}.facts svg{width:18px;height:18px;flex:none}
+.tag{margin:16px 0 0}.eyebrow{margin:18px 0 0;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.note{margin:16px 0 0;padding:12px 14px;border-radius:12px;background:var(--soft);font-size:14px}
+button,.btn{font:inherit;color:var(--ink);background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:10px 16px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:background-color .15s,border-color .15s,color .15s,transform .15s,box-shadow .15s}
+button:hover:not(:disabled),.btn:hover{border-color:var(--accent);background:var(--soft)}button:active:not(:disabled),.btn:active{transform:scale(.98)}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:650;padding:12px 22px}.primary:hover:not(:disabled){background:var(--accent);filter:brightness(.94);box-shadow:0 6px 16px -8px var(--accent)}
+button:disabled{cursor:default}.primary:disabled{opacity:.65}
+.link{background:none;border:0;padding:6px 0;color:var(--muted);text-decoration:underline;text-underline-offset:3px}.link:hover:not(:disabled){background:none;color:var(--ink)}
+.picker{display:grid;gap:22px;margin-top:18px}
+.calhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.calhead strong{font-weight:600}
+.calhead button{width:40px;height:40px;padding:0;border-radius:50%;font-size:20px;line-height:1}.calhead button:disabled{opacity:.35}
+.dow,.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.dow span{text-align:center;font-size:12px;font-weight:600;color:var(--muted);padding:4px 0}
+.days button{aspect-ratio:1;width:100%;min-width:0;padding:0;border:0;border-radius:50%;background:none;color:color-mix(in srgb,var(--ink) 38%,var(--card));position:relative}
+.days button.has{background:var(--soft);color:var(--ink);font-weight:700}.days button.has:hover{background:var(--accent);color:var(--on)}
+.days button.on,.days button.on:hover{background:var(--ink);color:var(--card)}
+.days button.today::after{content:"";position:absolute;left:50%;bottom:6px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor}
+.hours{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;align-content:start}
+.hours button{padding:10px 4px;font-weight:600;font-variant-numeric:tabular-nums}.hours button.on{background:var(--ink);border-color:var(--ink);color:var(--card)}
+.tz{font-size:13px;margin:6px 0 0}
+form{display:grid;gap:14px;margin-top:6px}.sum{margin:0;padding:12px 14px;border-radius:12px;background:var(--soft);font-weight:600}
+label{display:block;font-size:14px;font-weight:600}label small{font-weight:400;color:var(--muted)}
+input,textarea{display:block;width:100%;font:inherit;color:var(--ink);background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;margin-top:6px;transition:border-color .15s,box-shadow .15s}
+input:hover,textarea:hover{border-color:color-mix(in srgb,var(--ink) 40%,var(--bg))}input:focus,textarea:focus{border-color:var(--ink)}textarea{resize:vertical;min-height:84px}
+.err{margin:0;color:#a32121;font-weight:600;min-height:0}.err:empty{display:none}.hp{position:absolute;left:-9999px}
+.done{text-align:center;padding:12px 0}.done:focus{outline:0}.check{width:56px;height:56px;margin:0 auto 12px;border-radius:50%;background:var(--accent);color:var(--on);display:grid;place-items:center}.check svg{width:28px;height:28px}
+.when{margin:8px 0 2px;font-size:1.15rem;font-weight:650}.actions{display:grid;gap:10px;margin:22px auto 0;max-width:320px}
+[hidden]{display:none!important}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media(min-width:760px){.wrap{padding:48px 24px}.frame{grid-template-columns:300px minmax(0,1fr)}.frame.solo{display:block}.profile{border-bottom:0;border-right:1px solid var(--line);padding:36px 28px}.main{padding:36px}.avatar{width:88px;height:88px}}
+@container (min-width:500px){.picker{grid-template-columns:minmax(0,1fr) 190px;gap:28px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}`;
+const shell = (title: string, th: Theme, body: string, script = "") => `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="${th.bg}"><title>${h(title)}</title>
+${th.fonts ? `<link rel="preload" href="/rdv/assets/bricolage.woff2" as="font" type="font/woff2" crossorigin>` : ""}<style>${th.fonts ? FONTS : ""}${CSS}:root{--bg:${th.bg};--ink:${th.ink};--accent:${th.accent};--on:${onAccent(th)}${th.fonts ? `;--sans:"Bricolage Grotesque",system-ui,sans-serif;--serif:"Instrument Serif",Georgia,serif` : ""}}</style><body><div class="wrap">${body}</div>${script ? `<script>${script}</script>` : ""}</body></html>`;
+
+const ICON = {
+  clock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+  video: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>`,
+  phone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>`,
+  ok: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>`,
+};
+/** Colonne de gauche : hôte, titre public, durée, lieu et texte d'accroche (un seul texte : l'accroche du thème, sinon la description). */
+function profileHtml(th: Theme, title: string, t: Row, eyebrow = "") {
+  const em = th.fonts ? h(title).replace(/ avec (\S+)$/, " avec <em>$1</em>") : h(title);
+  const text = th.tagline || t.description || "";
+  return `<aside class="profile">${th.host ? `<div class="who">${th.portrait ? `<img class="avatar" src="/rdv/assets/${h(th.portrait)}" alt="Portrait de ${h(th.host)}" width="88" height="88">` : ""}<div><b>${h(th.host)}</b><span>Votre hôte</span></div></div>` : ""}
+    ${eyebrow ? `<p class="eyebrow">${h(eyebrow)}</p>` : ""}<h1>${em}</h1>
+    <ul class="facts">${t.duration_min ? `<li>${ICON.clock}<span>${t.duration_min} min</span></li>` : ""}<li>${t.location_kind === "phone" ? ICON.phone : ICON.video}<span>${h(KINDS[t.location_kind])}</span></li></ul>${text ? `<p class="tag">${h(text)}</p>` : ""}</aside>`;
+}
 
 function bookingPage(t: Row, project: Row | undefined, reschedule: Row | undefined) {
-  const head = `${project ? `<p class="muted">${h(project.name)}</p>` : ""}<h1>${h(t.name)}</h1><p class="muted">${t.duration_min} min · ${h(KINDS[t.location_kind])}</p>${t.description ? `<p>${h(t.description)}</p>` : ""}
-    ${reschedule ? `<p class="card">Vous déplacez le rendez-vous du ${h(when(reschedule.start_ts, t.tz))}.</p>` : ""}`;
-  const body = `${head}<div class="card" id="pick"><h2 style="margin:0;font-weight:500;font-size:18px">Choisissez un créneau</h2><p class="muted" id="tz"></p><div class="row" id="days" role="group" aria-label="Jours"></div><div class="row" id="slots" role="group" aria-label="Horaires"></div><p id="none" class="muted" hidden>Aucun créneau disponible pour le moment.</p></div>
-    <form class="card" id="form" hidden><p><strong id="chosen"></strong></p>
+  const th = themeOf(t.theme, project?.color), title = publicName(t.name, t.theme);
+  const body = `<div class="frame">${profileHtml(th, title, t, th.host ? "" : project?.name)}
+  <main class="main"><div id="pick"><h2>Choisissez un créneau</h2>${reschedule ? `<p class="note">Vous déplacez le rendez-vous du ${h(when(reschedule.start_ts, t.tz))}.</p>` : ""}<p class="muted tz" id="tz"></p><p class="err" id="pickErr" role="alert"></p>
+    <div class="picker" id="cal"><div><div class="calhead"><button type="button" id="prev" aria-label="Mois précédent">‹</button><strong id="month" aria-live="polite"></strong><button type="button" id="next" aria-label="Mois suivant">›</button></div>
+      <div class="dow" aria-hidden="true"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div><div id="days" class="days" role="group" aria-label="Calendrier mensuel"></div></div>
+      <div><h3 id="dayLabel"></h3><div id="slots" class="hours" role="group" aria-label="Horaires"></div></div></div>
+    <p id="none" class="muted" hidden>Aucun créneau disponible pour le moment.</p></div>
+    <form id="form" hidden><button type="button" class="link" id="back" style="justify-self:start">← Changer de créneau</button><h2>Vos coordonnées</h2><p class="sum" id="chosen"></p>
       <label>Nom<input name="name" required maxlength="100" autocomplete="name"></label><label>E-mail<input name="email" type="email" required maxlength="200" autocomplete="email"></label>
-      <label>Téléphone <span class="muted">(facultatif)</span><input name="phone" maxlength="40" autocomplete="tel"></label><label>Message <span class="muted">(facultatif)</span><textarea name="message" rows="3" maxlength="2000"></textarea></label>
+      <label>Message <small>(facultatif)</small><textarea name="message" rows="3" maxlength="2000"></textarea></label>
       <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true"><p class="err" id="err" role="alert"></p><button class="primary" id="go">${reschedule ? "Confirmer le nouveau créneau" : "Confirmer le rendez-vous"}</button></form>
-    <div class="card" id="done" hidden><h2 style="margin:0;font-weight:500">Rendez-vous confirmé</h2><p id="doneText"></p><p><a id="manage" class="btn">Annuler ou déplacer</a></p></div>`;
-  const script = `const slug=${JSON.stringify(t.slug)},resched=${JSON.stringify(reschedule?.token ?? "")},horizon=${t.horizon_days};
-const $=i=>document.getElementById(i),tz=Intl.DateTimeFormat().resolvedOptions().timeZone;let chosen=0;
-$("tz").textContent="Heures affichées dans votre fuseau : "+tz;
-const dayKey=s=>new Date(s).toLocaleDateString("en-CA"),fmtDay=s=>new Date(s).toLocaleDateString("fr-FR",{weekday:"short",day:"numeric",month:"short"}),fmtHour=s=>new Date(s).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
-async function load(){const f=new Date(),to=new Date(Date.now()+horizon*864e5);const r=await fetch("/rdv/"+slug+"/slots?from="+f.getTime()+"&to="+to.getTime());const {slots}=await r.json();const g={};for(const s of slots)(g[dayKey(s)]??=[]).push(s);
-const keys=Object.keys(g);$("none").hidden=keys.length>0;$("days").innerHTML="";$("slots").innerHTML="";
-keys.forEach((k,i)=>{const b=document.createElement("button");b.type="button";b.textContent=fmtDay(g[k][0]);b.onclick=()=>{[...$("days").children].forEach(x=>x.classList.remove("on"));b.classList.add("on");$("slots").innerHTML="";g[k].forEach(s=>{const c=document.createElement("button");c.type="button";c.textContent=fmtHour(s);c.onclick=()=>{chosen=s;$("chosen").textContent=fmtDay(s)+" à "+fmtHour(s);$("form").hidden=false};$("slots").append(c)})};$("days").append(b);if(i===0)b.click()})}
-$("form").onsubmit=async e=>{e.preventDefault();$("err").textContent="";const d=Object.fromEntries(new FormData(e.target));$("go").disabled=true;
-const r=await fetch("/rdv/"+slug+"/book",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...d,start:chosen,tz,reschedule:resched||undefined})});const j=await r.json().catch(()=>({}));
-$("go").disabled=false;if(!r.ok){$("err").textContent=j.error||"Erreur";if(r.status===409){$("form").hidden=true;load()}return}
-$("form").hidden=true;$("pick").hidden=true;$("done").hidden=false;$("doneText").textContent=fmtDay(chosen)+" à "+fmtHour(chosen)+"."+(j.mail?" Un e-mail avec l'invitation vous a été envoyé.":" Gardez le lien ci-dessous pour annuler ou déplacer.");$("manage").href=j.manage;};
+    <div class="done" id="done" tabindex="-1" hidden><div class="check">${ICON.ok}</div><h2>Rendez-vous confirmé</h2><p class="when" id="doneWhen"></p><p class="muted tz" id="doneTz"></p><p id="doneText"></p>
+      <div class="actions"><a id="meet" class="btn primary" hidden>Rejoindre Google Meet</a><a id="ics" class="btn">Ajouter à mon agenda</a><a id="manage" class="btn">Annuler ou déplacer</a></div></div></main></div>`;
+  const script = `const slug=${JSON.stringify(t.slug)},resched=${JSON.stringify(reschedule?.token ?? "")},goLabel=${JSON.stringify(reschedule ? "Confirmer le nouveau créneau" : "Confirmer le rendez-vous")};
+const $=i=>document.getElementById(i),tz=Intl.DateTimeFormat().resolvedOptions().timeZone,p2=n=>String(n).padStart(2,"0"),key=(y,m,d)=>y+"-"+p2(m+1)+"-"+p2(d);
+let chosen=0,grouped={},month=new Date(),minM=0,maxM=0,selDay="";
+$("tz").textContent="Heures affichées dans votre fuseau : "+tz.replace("_"," ");
+const dayKey=s=>{const d=new Date(s);return key(d.getFullYear(),d.getMonth(),d.getDate())},fmtLong=s=>new Date(s).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"}),fmtHour=s=>new Date(s).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
+function render(){const y=month.getFullYear(),m=month.getMonth(),last=new Date(y,m+1,0).getDate(),off=(new Date(y,m,1).getDay()+6)%7,today=dayKey(Date.now()),box=$("days");
+$("month").textContent=month.toLocaleDateString("fr-FR",{month:"long",year:"numeric"});$("prev").disabled=y*12+m<=minM;$("next").disabled=y*12+m>=maxM;box.replaceChildren();
+for(let i=0;i<off;i++)box.append(document.createElement("span"));
+for(let d=1;d<=last;d++){const k=key(y,m,d),b=document.createElement("button");b.type="button";b.textContent=d;b.dataset.k=k;b.setAttribute("aria-label",new Date(y,m,d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})+(grouped[k]?"":" : aucun créneau"));
+if(k===today)b.classList.add("today");if(grouped[k]){b.classList.add("has");b.onclick=()=>pickDay(k)}else b.disabled=true;if(k===selDay){b.classList.add("on");b.setAttribute("aria-pressed","true")}box.append(b)}}
+function pickDay(k){selDay=k;for(const b of $("days").querySelectorAll("button")){const on=b.dataset.k===k;b.classList.toggle("on",on);on?b.setAttribute("aria-pressed","true"):b.removeAttribute("aria-pressed")}
+const [y,m,d]=k.split("-").map(Number);$("dayLabel").textContent=new Date(y,m-1,d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"});const box=$("slots");box.replaceChildren();
+for(const s of grouped[k]){const c=document.createElement("button");c.type="button";c.textContent=fmtHour(s);if(s===chosen)c.classList.add("on");c.onclick=()=>choose(s);box.append(c)}}
+function choose(s){chosen=s;$("chosen").textContent=fmtLong(s)+" à "+fmtHour(s);$("pick").hidden=true;$("form").hidden=false;$("pickErr").textContent="";$("form").elements.name.focus()}
+$("back").onclick=()=>{$("form").hidden=true;$("pick").hidden=false;pickDay(selDay);($("slots").querySelector(".on")||$("slots").firstChild)?.focus()};
+$("prev").onclick=()=>{month.setMonth(month.getMonth()-1);render()};$("next").onclick=()=>{month.setMonth(month.getMonth()+1);render()};
+async function load(){let j;try{const r=await fetch("/rdv/"+slug+"/slots?from="+Date.now()+"&to="+(Date.now()+${t.horizon_days} * 864e5));j=await r.json();if(!r.ok)throw 0}catch{$("none").textContent="Impossible de charger les créneaux. Rechargez la page.";$("none").hidden=false;$("cal").hidden=true;return}
+const slots=j.slots.sort((a,b)=>a-b),g={};for(const s of slots)(g[dayKey(s)]??=[]).push(s);grouped=g;$("none").hidden=slots.length>0;$("cal").hidden=!slots.length;if(!slots.length)return;
+const n=new Date(),f=new Date(slots[0]),l=new Date(slots[slots.length-1]);minM=n.getFullYear()*12+n.getMonth();maxM=l.getFullYear()*12+l.getMonth();month=new Date(f.getFullYear(),f.getMonth(),1);selDay=dayKey(slots[0]);render();pickDay(selDay)}
+$("form").onsubmit=async e=>{e.preventDefault();$("err").textContent="";const d=Object.fromEntries(new FormData(e.target));$("go").disabled=true;$("go").textContent="Confirmation…";let r=null,j={};
+try{r=await fetch("/rdv/"+slug+"/book",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...d,start:chosen,tz,reschedule:resched||undefined})});j=await r.json().catch(()=>({}))}catch{}
+$("go").disabled=false;$("go").textContent=goLabel;
+if(!r){$("err").textContent="Connexion impossible : vérifiez votre réseau puis réessayez.";return}
+if(!r.ok){if(r.status===409){chosen=0;$("form").hidden=true;$("pick").hidden=false;$("pickErr").textContent="Ce créneau vient d'être pris : choisissez-en un autre.";await load();return}$("err").textContent=j.error||"Une erreur est survenue, réessayez.";return}
+$("form").hidden=true;$("done").hidden=false;$("doneWhen").textContent=fmtLong(chosen)+" à "+fmtHour(chosen);$("doneTz").textContent="Fuseau : "+tz.replace("_"," ");
+$("doneText").textContent=j.mail?"Un e-mail de confirmation avec l'invitation vous a été envoyé.":"Gardez le lien d'annulation ci-dessous.";
+$("manage").href=j.manage;if(j.ics)$("ics").href=j.ics;else $("ics").hidden=true;if(j.meet){$("meet").href=j.meet;$("meet").hidden=false}$("done").focus()};
 load();`;
-  return shell(t.name, project?.color ?? "", body, script);
+  return shell(title, th, body, script);
 }
 function managePage(b: Row) {
-  const past = b.start_ts < Date.now(), live = b.status === "confirmed" && !past;
-  const body = `<p class="muted">${h(b.project_name ?? "")}</p><h1>${h(b.type_name)}</h1><p>${h(when(b.start_ts, b.client_tz ?? b.tz))}</p><p class="muted">${h(KINDS[b.location_kind])} : ${h(where(b))}</p>
-    ${b.status === "cancelled" ? `<p class="card">Ce rendez-vous est annulé. <a href="/rdv/${h(b.slug)}">Reprendre un créneau</a></p>` : past ? `<p class="card muted">Ce rendez-vous est passé.</p>`
-      : `<div class="row"><a class="btn primary" href="/rdv/${h(b.slug)}?r=${h(b.token)}">Choisir un autre créneau</a><button id="cancel">Annuler le rendez-vous</button></div><p id="msg"></p>`}`;
+  const th = themeOf(b.theme, b.project_color), past = b.start_ts < Date.now(), live = b.status === "confirmed" && !past, title = publicName(b.type_name, b.theme);
+  const body = `<div class="frame solo"><main class="main">${th.host ? `<div class="who">${th.portrait ? `<img class="avatar" src="/rdv/assets/${h(th.portrait)}" alt="" width="88" height="88">` : ""}<div><b>${h(th.host)}</b><span>Votre hôte</span></div></div>` : ""}<h1>${h(title)}</h1><p class="when">${h(when(b.start_ts, b.client_tz ?? b.tz))}</p><p class="muted">${h(KINDS[b.location_kind])} : ${h(where(b))}</p>
+    ${b.status === "cancelled" ? `<p class="note">Ce rendez-vous est annulé. <a href="/rdv/${h(b.slug)}">Reprendre un créneau</a></p>` : past ? `<p class="note">Ce rendez-vous est passé.</p>`
+      : `<div class="actions" style="margin-left:0"><a class="btn primary" href="/rdv/${h(b.slug)}?r=${h(b.token)}">Choisir un autre créneau</a><a class="btn" href="/rdv/c/${h(b.token)}/ics">Ajouter à mon agenda</a><button id="cancel">Annuler le rendez-vous</button></div><p id="msg" role="status"></p>`}</main></div>`;
   const script = live ? `document.getElementById("cancel").onclick=async()=>{if(!confirm("Annuler ce rendez-vous ?"))return;const r=await fetch(location.pathname+"/cancel",{method:"POST"});document.getElementById("msg").textContent=r.ok?"Rendez-vous annulé.":"Impossible d'annuler.";if(r.ok)setTimeout(()=>location.reload(),800)}` : "";
-  return shell(b.type_name, b.project_color ?? "", body, script);
+  return shell(title, th, body, script);
 }
 
 // ── Limitation par IP (mémoire du processus) ──
@@ -280,13 +386,13 @@ const typeFields = z.object({
   horizon_days: z.number().int().min(1).max(180).default(60), step_min: z.number().int().min(5).max(240).default(30),
   tz: z.string().refine(validTz, "Fuseau inconnu").default(process.env.DAY_TZ ?? "Europe/Paris"),
   rules: z.partialRecord(z.enum(["0", "1", "2", "3", "4", "5", "6"]), z.array(z.tuple([z.string().regex(HM), z.string().regex(HM)]).refine(([a, b]) => a < b, "Début après la fin")).max(6)).default(WEEK as Record<string, [string, string][]>),
-  active: z.boolean().default(true),
+  active: z.boolean().default(true), theme: themeFields.nullable().default(null),
 }).refine((v) => !["meet", "teams", "zoom"].includes(v.location_kind) || /^https:\/\/\S+$/.test(v.location_value) || (v.location_kind === "meet" && v.location_value === ""), { message: "Collez le lien https de la réunion", path: ["location_value"] });
 const bad = (e: unknown) => e instanceof z.ZodError ? e.issues.map((i) => `${i.path.join(".")} : ${i.message}`).join(", ") : (e as Error).message;
 /** Un lien Meet vide n'a de sens que si Google Agenda peut le créer à chaque réservation. */
 const meetNeedsGoogle = (v: { location_kind: string; location_value: string }) => v.location_kind === "meet" && !v.location_value && providerOf()?.kind !== "google"
   ? "Collez un lien Meet, ou connectez Google Agenda pour qu'il soit créé automatiquement" : "";
-const typeOut = (r: Row) => ({ ...r, rules: JSON.parse(r.rules), active: !!r.active, url: `${baseUrl()}/rdv/${r.slug}` });
+const typeOut = (r: Row) => ({ ...r, theme: r.theme ? JSON.parse(r.theme) : null, rules: JSON.parse(r.rules), active: !!r.active, url: `${baseUrl()}/rdv/${r.slug}` });
 
 export function listBookings(q: { project?: string; when?: string } = {}) {
   const w: string[] = [], a: any[] = [];
@@ -304,13 +410,24 @@ export function registerRdv(app: Hono, opts: { transport?: Mailer } = {}) {
   const live = (slug: string) => { const t = db.prepare("SELECT * FROM booking_types WHERE slug = ? AND active = 1").get(slug) as Row | undefined; return t && isEnabled("rdv") ? t : undefined; };
   const project = (t: Row) => t.project_id ? db.prepare("SELECT name, color FROM projects WHERE id = ?").get(t.project_id) as Row | undefined : undefined;
   const html = (c: any, s: string, status = 200) => c.html(s, status, { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
-  const gone = (c: any) => html(c, shell("Introuvable", "", "<h1>Page introuvable</h1><p class=\"muted\">Ce lien de réservation n'est plus actif.</p>"), 404);
+  const gone = (c: any) => html(c, shell("Introuvable", themeOf(null), "<div class=\"frame solo\"><main class=\"main\"><h1>Page introuvable</h1><p class=\"muted\">Ce lien de réservation n'est plus actif.</p></main></div>"), 404);
 
   app.get("/rdv/feed/:file", (c) => {
     const given = c.req.param("file").replace(/\.ics$/, ""), good = feedToken();
     if (!isEnabled("rdv") || given.length !== good.length || !timingSafeEqual(Buffer.from(given), Buffer.from(good))) return c.body(null, 404);
     const rows = db.prepare(`${joined} WHERE b.status = 'confirmed' AND b.end_ts > ? ORDER BY b.start_ts`).all(Date.now() - 30 * 864e5) as Row[];
     return c.body(ics(rows, "PUBLISH", mailSetup()?.to ?? ""), 200, { "Content-Type": "text/calendar; charset=utf-8", "Cache-Control": "no-store" });
+  });
+  // Polices et portrait du thème : fichiers fixes (liste blanche), servis sans session
+  app.get("/rdv/assets/:file", (c) => {
+    const f = c.req.param("file"), type = ASSETS[f];
+    if (!type) return c.body(null, 404);
+    return c.body(readFileSync(new URL(`./rdv-assets/${f}`, import.meta.url)), 200, { "Content-Type": type, "Cache-Control": "public, max-age=604800" });
+  });
+  app.get("/rdv/c/:token/ics", (c) => {
+    const b = isEnabled("rdv") ? byToken(c.req.param("token")) : undefined;
+    if (!b || b.status !== "confirmed") return gone(c);
+    return c.body(ics([b], "PUBLISH", "", true), 200, { "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": 'attachment; filename="rendez-vous.ics"', "Cache-Control": "no-store" });
   });
   app.get("/rdv/c/:token", (c) => { const b = isEnabled("rdv") ? byToken(c.req.param("token")) : undefined; return b ? html(c, managePage(b)) : gone(c); });
   app.post("/rdv/c/:token/cancel", async (c) => {
@@ -345,8 +462,8 @@ export function registerRdv(app: Hono, opts: { transport?: Mailer } = {}) {
     if (input.website) return c.json({ ok: true, manage: "/" }); // piège anti-robots : on fait semblant sans rien enregistrer
     try {
       const b = book(t, input, await externalBusy(input.start - 864e5, input.start + 864e5));
-      void after(b, "created", opts);
-      return c.json({ ok: true, manage: `/rdv/c/${b.token}`, mail: !!(opts.transport || mailSetup()) }, 201);
+      await after(b, "created", opts);
+      return c.json({ ok: true, manage: `/rdv/c/${b.token}`, ics: `/rdv/c/${b.token}/ics`, meet: (/^https:\/\//.test(link(byId(b.id) ?? b) ?? "") ? link(byId(b.id) ?? b) : undefined), mail: !!(opts.transport || mailSetup()) }, 201);
     } catch (e) {
       const m = (e as Error).message;
       return c.json({ error: m }, /plus disponible/.test(m) ? 409 : 400);
@@ -365,8 +482,8 @@ export function registerRdv(app: Hono, opts: { transport?: Mailer } = {}) {
       const v = typeFields.parse(await c.req.json()), id = randomUUID();
       if (v.project_id && !db.prepare("SELECT 1 FROM projects WHERE id = ?").get(v.project_id)) return c.json({ error: "Projet introuvable" }, 400);
       if (meetNeedsGoogle(v)) return c.json({ error: meetNeedsGoogle(v) }, 400);
-      db.prepare(`INSERT INTO booking_types (id, slug, project_id, name, description, duration_min, location_kind, location_value, min_notice_h, buffer_min, horizon_days, step_min, tz, rules, active, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, v.slug, v.project_id, v.name, v.description, v.duration_min, v.location_kind, v.location_value, v.min_notice_h, v.buffer_min, v.horizon_days, v.step_min, v.tz, JSON.stringify(v.rules), Number(v.active), Date.now());
+      db.prepare(`INSERT INTO booking_types (id, slug, project_id, name, description, duration_min, location_kind, location_value, min_notice_h, buffer_min, horizon_days, step_min, tz, rules, active, theme, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, v.slug, v.project_id, v.name, v.description, v.duration_min, v.location_kind, v.location_value, v.min_notice_h, v.buffer_min, v.horizon_days, v.step_min, v.tz, JSON.stringify(v.rules), Number(v.active), v.theme ? JSON.stringify(v.theme) : null, Date.now());
       return c.json({ id, url: `${baseUrl()}/rdv/${v.slug}` }, 201);
     } catch (e) { return c.json({ error: /UNIQUE/.test((e as Error).message) ? "Cet identifiant existe déjà" : bad(e) }, 400); }
   });
@@ -374,11 +491,11 @@ export function registerRdv(app: Hono, opts: { transport?: Mailer } = {}) {
     const cur = db.prepare("SELECT * FROM booking_types WHERE id = ?").get(c.req.param("id")) as Row | undefined;
     if (!cur) return c.json({ error: "Introuvable" }, 404);
     try {
-      const v = typeFields.parse({ ...cur, rules: JSON.parse(cur.rules), active: !!cur.active, ...(await c.req.json()) });
+      const v = typeFields.parse({ ...cur, rules: JSON.parse(cur.rules), active: !!cur.active, theme: cur.theme ? JSON.parse(cur.theme) : null, ...(await c.req.json()) });
       if (v.project_id && !db.prepare("SELECT 1 FROM projects WHERE id = ?").get(v.project_id)) return c.json({ error: "Projet introuvable" }, 400);
       if (meetNeedsGoogle(v)) return c.json({ error: meetNeedsGoogle(v) }, 400);
-      db.prepare(`UPDATE booking_types SET slug=?, project_id=?, name=?, description=?, duration_min=?, location_kind=?, location_value=?, min_notice_h=?, buffer_min=?, horizon_days=?, step_min=?, tz=?, rules=?, active=? WHERE id=?`)
-        .run(v.slug, v.project_id, v.name, v.description, v.duration_min, v.location_kind, v.location_value, v.min_notice_h, v.buffer_min, v.horizon_days, v.step_min, v.tz, JSON.stringify(v.rules), Number(v.active), cur.id);
+      db.prepare(`UPDATE booking_types SET slug=?, project_id=?, name=?, description=?, duration_min=?, location_kind=?, location_value=?, min_notice_h=?, buffer_min=?, horizon_days=?, step_min=?, tz=?, rules=?, active=?, theme=? WHERE id=?`)
+        .run(v.slug, v.project_id, v.name, v.description, v.duration_min, v.location_kind, v.location_value, v.min_notice_h, v.buffer_min, v.horizon_days, v.step_min, v.tz, JSON.stringify(v.rules), Number(v.active), v.theme ? JSON.stringify(v.theme) : null, cur.id);
       return c.json({ ok: true });
     } catch (e) { return c.json({ error: /UNIQUE/.test((e as Error).message) ? "Cet identifiant existe déjà" : bad(e) }, 400); }
   });
