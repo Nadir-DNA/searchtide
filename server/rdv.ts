@@ -258,17 +258,16 @@ const PROJECT_THEMES: Record<string, Partial<Theme>> = {
   searchtide: { bg: "#08090b", card: "#0f1114", side: "#0b0d10", ink: "#f2f4f7", accent: "#ff7a52", font: "plex", num: `ui-monospace,SFMono-Regular,Menlo,monospace`, r: 6, R: 10, pill: 6 },
   amens: { bg: "#f8f6f1", card: "#ffffff", side: "#eeeadf", ink: "#0a0a0a", accent: "#00d9a5", font: "geist", r: 12, R: 20 },
 };
-type ProjectInfo = { name: string; blurb: string; logo: "avatar" | "wordmark" | "img" | "monogram"; img?: string; imgOnSide?: string };
-/** Textes de présentation : BROUILLONS, masqués en production tant que RDV_BLURBS=1 n'est pas posé (validation de Nadir). */
+type ProjectInfo = { name: string; hook: string; blurb: string; logo: "avatar" | "wordmark" | "img" | "monogram"; img?: string; imgOnSide?: string };
+/** Textes de présentation validés par Nadir (accroche en gras, puis 1-2 lignes) : sans promesse de prix ni de gratuité. */
 const PROJECTS: Record<string, ProjectInfo> = {
-  locio: { name: "Locio", logo: "wordmark", blurb: "Une équipe d'agents IA installés sur votre ordinateur : ils prospectent, relancent vos devis et répondent à vos clients. Un échange pour voir si cela correspond à votre activité." },
-  fundroad: { name: "Fund Road", logo: "img", img: "fundroad-mark.png", imgOnSide: "fundroad-mark-white.png", blurb: "Un dossier de financement sourcé à partir de votre business plan et de votre deck : ce qui manque est signalé, et le partage aux financeurs est simplifié." },
-  searchtide: { name: "Searchtide", logo: "monogram", blurb: "Un tableau de bord auto-hébergé qui réunit trafic sans cookie, Search Console, CRM et indicateurs de vos projets au même endroit." },
-  amens: { name: "Amens", logo: "img", img: "amens-mark.svg", imgOnSide: "amens-mark.svg", blurb: "Une plateforme de réservation en ligne pour réserver sa séance avec un coach sportif, un ostéopathe, un kiné ou un sophrologue." },
-  nadir: { name: "Nadir Daoudi", logo: "avatar", blurb: "Consultant finance et SAP le jour, je construis des applications avec l'IA le reste du temps. Parlons de votre projet." },
+  locio: { name: "Locio", logo: "wordmark", hook: "Votre équipe IA pour votre entreprise.", blurb: "Des agents installés sur votre ordinateur : ils prospectent, relancent vos devis et répondent à vos clients." },
+  fundroad: { name: "Fund Road", logo: "img", img: "fundroad-mark.png", imgOnSide: "fundroad-mark-white.png", hook: "Construire un dossier de financement n'a jamais été aussi simple.", blurb: "Un dossier sourcé à partir de votre business plan et de votre deck : ce qui manque est signalé." },
+  searchtide: { name: "Searchtide", logo: "monogram", hook: "Tous vos chiffres, au même endroit.", blurb: "Trafic sans cookie, Search Console, CRM et indicateurs de vos projets dans un tableau de bord auto-hébergé." },
+  amens: { name: "Amens", logo: "img", img: "amens-mark.svg", imgOnSide: "amens-mark.svg", hook: "Réservez votre séance en quelques clics.", blurb: "La plateforme pour réserver un coach sportif, un ostéopathe, un kiné ou un sophrologue." },
+  nadir: { name: "Nadir Daoudi", logo: "avatar", hook: "Consultant finance et SAP, je construis des applications avec l'IA.", blurb: "Parlons de votre projet." },
 };
 const PROJECT_KEYS = Object.keys(PROJECTS) as [string, ...string[]];
-const blurbsVisible = () => process.env.RDV_BLURBS === "1";
 const ASSETS: Record<string, string> = Object.fromEntries(["nadir.webp", "fundroad-mark.png", "fundroad-mark-white.png", "amens-mark.svg", "bricolage.woff2", "instrument-italic.woff2", "archivo.woff2", "geist.woff2", "plex-400.woff2", "plex-600.woff2"]
   .map((f) => [f, f.endsWith(".webp") ? "image/webp" : f.endsWith(".png") ? "image/png" : f.endsWith(".svg") ? "image/svg+xml" : "font/woff2"]));
 const themeFields = z.object({
@@ -313,7 +312,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans);-w
 .profile{padding:22px 20px;background:var(--side);color:var(--side-ink);border-bottom:1px solid var(--line);transition:background-color .4s,color .4s}
 .profile .muted,.profile .who div span,.profile .facts{color:color-mix(in srgb,var(--side-ink) 78%,var(--side))}
 .main{padding:22px 20px;container-type:inline-size;min-width:0}
-.who{display:flex;align-items:center;gap:14px}.who[data-p]{display:none}
+.who{display:flex;align-items:center;gap:14px}.who[data-p],.pres[data-p]{display:none}.pres strong{display:block;font-weight:700;line-height:1.35}.pres p{margin:6px 0 0}.pres{margin:12px 0 0}
 .avatar{width:72px;height:72px;border-radius:50%;object-fit:cover;object-position:50% 5%;background:#ebe2d2;border:2px solid var(--card);box-shadow:0 0 0 1px var(--line);flex:none}
 .logo{width:44px;height:44px;flex:none;display:grid;place-items:center;font-weight:800;border-radius:var(--r)}.logo img{max-width:100%;max-height:100%;object-fit:contain;display:block}
 .wm{font-weight:800;font-size:1.5rem;letter-spacing:-.04em;line-height:1}.wm i{font-style:normal;color:#ff6a00}
@@ -333,7 +332,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 button:disabled{cursor:default}.primary:disabled{opacity:.65}
 .link{background:none;border:0;padding:6px 0;color:var(--muted);text-decoration:underline;text-underline-offset:3px;justify-self:start}.link:hover:not(:disabled){background:none;color:var(--ink)}
 .cards{display:grid;gap:12px;margin-top:18px}
-.pcard{display:grid;grid-template-columns:minmax(44px,auto) 1fr;gap:4px 14px;text-align:left;padding:16px;align-items:center;border-radius:calc(var(--r) + 4px);width:100%}.pcard .logo{grid-row:span 2;align-self:start}.pcard b{font-weight:650;font-size:1.05rem}.pcard p{margin:0;grid-column:2;font-size:14px;line-height:1.45;color:var(--muted)}
+.pcard{display:grid;grid-template-columns:minmax(44px,auto) 1fr;gap:4px 14px;text-align:left;padding:16px;align-items:center;border-radius:calc(var(--r) + 4px);width:100%}.pcard .logo{grid-row:span 3;align-self:start}.pcard b{font-weight:650;font-size:1.05rem}.pcard .hook{grid-column:2;font-weight:700;font-size:.95rem;line-height:1.35}.pcard p{margin:0;grid-column:2;font-size:14px;line-height:1.45;color:var(--muted)}
 .pcard:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 10px 24px -14px color-mix(in srgb,var(--ink) 50%,transparent)}
 .pcard .avatar{width:44px;height:44px}.pcard .logo,.pcard .avatar{grid-column:1}.pcard b{grid-column:2}.pcard b:last-child{grid-row:1/span 2;align-self:center}
 .picker{display:grid;gap:22px;margin-top:18px}
@@ -375,7 +374,7 @@ input:hover,textarea:hover{border-color:color-mix(in srgb,var(--ink) 40%,var(--b
 /** Dérivés communs à tous les thèmes (--line, --muted, --soft suivent le fond et l'encre courants). */
 const DERIVED = `:root,html[data-p]{--muted:color-mix(in srgb,var(--ink) 74%,var(--card));--line:color-mix(in srgb,var(--ink) 15%,var(--bg));--soft:color-mix(in srgb,var(--accent) 16%,var(--card))}`;
 const shell = (title: string, th: Theme, body: string, script = "", opts: { chooser?: boolean; key?: string } = {}) => `<!doctype html><html lang="fr"${opts.chooser ? ` data-p="${h(opts.key)}"` : th.font === "bricolage" ? " data-serif" : ""}><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="${th.bg}"><title>${h(title)}</title>
-${th.font ? `<link rel="preload" href="/rdv/assets/${{ bricolage: "bricolage", archivo: "archivo", geist: "geist", plex: "plex-400" }[th.font]}.woff2" as="font" type="font/woff2" crossorigin>` : ""}<style>${FONTS}${CSS}${DERIVED}:root{${cssVars(th)}}${opts.chooser ? Object.keys(PROJECTS).map((k) => `html[data-p="${k}"]{${cssVars(projectTheme(k))}}html[data-p="${k}"] .who[data-p="${k}"]{display:flex}`).join("") : ""}</style><body><div class="wrap">${body}</div>${script ? `<script>${script}</script>` : ""}</body></html>`;
+${th.font ? `<link rel="preload" href="/rdv/assets/${{ bricolage: "bricolage", archivo: "archivo", geist: "geist", plex: "plex-400" }[th.font]}.woff2" as="font" type="font/woff2" crossorigin>` : ""}<style>${FONTS}${CSS}${DERIVED}:root{${cssVars(th)}}${opts.chooser ? Object.keys(PROJECTS).map((k) => `html[data-p="${k}"]{${cssVars(projectTheme(k))}}html[data-p="${k}"] .who[data-p="${k}"]{display:flex}html[data-p="${k}"] .pres[data-p="${k}"]{display:block}`).join("") : ""}</style><body><div class="wrap">${body}</div>${script ? `<script>${script}</script>` : ""}</body></html>`;
 
 const ICON = {
   clock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
@@ -400,11 +399,12 @@ function profileHtml(th: Theme, title: string, t: Row, eyebrow = "", chooser = f
     ? Object.keys(PROJECTS).map((k) => k === "nadir" ? `<div class="who" data-p="nadir">${logoHtml(k, "side")}<div><b>Nadir Daoudi</b><span>Votre hôte</span></div></div>`
       : `<div class="who" data-p="${k}">${logoHtml(k, "side")}<div><b>${h(PROJECTS[k].name)}</b><span>Avec Nadir Daoudi</span></div></div>`).join("")
     : th.host ? `<div class="who">${th.portrait ? `<img class="avatar" src="/rdv/assets/${h(th.portrait)}" alt="Portrait de ${h(th.host)}" width="88" height="88">` : ""}<div><b>${h(th.host)}</b><span>Votre hôte</span></div></div>` : "";
-  return `<aside class="profile">${who}${eyebrow ? `<p class="eyebrow">${h(eyebrow)}</p>` : ""}<h1>${em}</h1>
-    <ul class="facts">${t.duration_min ? `<li>${ICON.clock}<span>${t.duration_min} min</span></li>` : ""}<li>${t.location_kind === "phone" ? ICON.phone : ICON.video}<span>${h(KINDS[t.location_kind])}</span></li></ul>${text ? `<p class="tag">${h(text)}</p>` : ""}${chooser ? `<div class="deco" aria-hidden="true">${["#2fd4b8", "#9b7bff", "#ff6a00", "#ff4f9a", "#3b82f6"].map((c) => `<i style="background:${c}"></i>`).join("")}</div>` : ""}</aside>`;
+  const pres = chooser ? Object.keys(PROJECTS).map((k) => `<div class="pres" data-p="${k}"><strong>${h(PROJECTS[k].hook)}</strong><p>${h(PROJECTS[k].blurb)}</p></div>`).join("") : "";
+  return `<aside class="profile">${who}${eyebrow ? `<p class="eyebrow">${h(eyebrow)}</p>` : ""}<h1>${em}</h1>${pres}
+    <ul class="facts">${t.duration_min ? `<li>${ICON.clock}<span>${t.duration_min} min</span></li>` : ""}<li>${t.location_kind === "phone" ? ICON.phone : ICON.video}<span>${h(KINDS[t.location_kind])}</span></li></ul>${!chooser && text ? `<p class="tag">${h(text)}</p>` : ""}${chooser ? `<div class="deco" aria-hidden="true">${["#2fd4b8", "#9b7bff", "#ff6a00", "#ff4f9a", "#3b82f6"].map((c) => `<i style="background:${c}"></i>`).join("")}</div>` : ""}</aside>`;
 }
 const chooseHtml = (hidden: boolean) => `<div id="choose"${hidden ? " hidden" : ""}><h2>Pour quel projet souhaitez-vous ce rendez-vous ?</h2><p class="muted tz">Choisissez celui qui vous concerne : la suite s'adapte.</p>
-  <div class="cards">${["locio", "fundroad", "searchtide", "amens", "nadir"].map((k) => `<button type="button" class="pcard" data-k="${k}" style="--i:${["locio", "fundroad", "searchtide", "amens", "nadir"].indexOf(k)}">${logoHtml(k, "card").replace('class="logo"', `class="logo${k === "fundroad" ? "" : ""}"`)}<b>${h(PROJECTS[k].name)}</b>${blurbsVisible() ? `<p>${h(PROJECTS[k].blurb)}</p>` : ""}</button>`).join("")}</div></div>`;
+  <div class="cards">${["locio", "fundroad", "searchtide", "amens", "nadir"].map((k) => `<button type="button" class="pcard" data-k="${k}" style="--i:${["locio", "fundroad", "searchtide", "amens", "nadir"].indexOf(k)}">${logoHtml(k, "card").replace('class="logo"', `class="logo${k === "fundroad" ? "" : ""}"`)}<b>${h(PROJECTS[k].name)}</b><strong class="hook">${h(PROJECTS[k].hook)}</strong><p>${h(PROJECTS[k].blurb)}</p></button>`).join("")}</div></div>`;
 
 function bookingPage(t: Row, project: Row | undefined, reschedule: Row | undefined, wanted = "") {
   const th = themeOf(t.theme, project?.color), title = publicName(t.name, t.theme), chooser = th.chooser;

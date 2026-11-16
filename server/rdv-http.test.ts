@@ -90,7 +90,9 @@ test("choix du projet : page unique à 5 thèmes, lien profond, projet et entrep
   const page = await (await fetch(`${srv.base}/rdv/choix`)).text();
   assert.match(page, /Pour quel projet souhaitez-vous ce rendez-vous/); assert.match(page, /data-p="nadir"/);
   for (const k of ["locio", "fundroad", "searchtide", "amens", "nadir"]) assert.match(page, new RegExp(`html\\[data-p="${k}"\\]\\{`));
-  assert.ok(!page.includes("agents IA installés"), "textes de présentation masqués tant qu'ils ne sont pas validés");
+  for (const hook of ["Votre équipe IA pour votre entreprise.", "Construire un dossier de financement n&#39;a jamais été aussi simple.", "Tous vos chiffres, au même endroit.", "Réservez votre séance en quelques clics.", "Consultant finance et SAP, je construis des applications avec l&#39;IA."])
+    assert.equal(page.split(hook).length - 1, 2, `accroche publiée dans la carte et dans la colonne de gauche : ${hook}`);
+  assert.match(page, /class="pres" data-p="fundroad"/); assert.match(page, /html\[data-p="amens"\] \.pres\[data-p="amens"\]\{display:block\}/);
   const deep = await (await fetch(`${srv.base}/rdv/choix?projet=fundroad`)).text();
   assert.match(deep, /<html lang="fr" data-p="fundroad">/); assert.match(deep, /<div id="pick">/);
   assert.match(await (await fetch(`${srv.base}/rdv/choix?projet=inconnu`)).text(), /data-p="nadir"/, "projet inconnu : thème par défaut");
