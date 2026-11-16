@@ -81,3 +81,32 @@ test("thème : identité de l'hôte, titre public sans [PRO], texte unique, poli
   assert.equal((await fetch(srv.base + j.manage + "/cancel", { method: "POST" })).status, 200);
   assert.equal((await fetch(srv.base + j.ics)).status, 404, "RDV annulé : plus d'invitation");
 });
+
+test("choix du projet : page unique à 5 thèmes, lien profond, projet et entreprise enregistrés, titre agenda", async () => {
+  const pr = await admin("/api/projects", "POST", { name: "Locio", color: "#ff6a00" });
+  const made = await admin("/api/rdv/types", "POST", { slug: "choix", name: "[PRO] Échange 15 min", duration_min: 15, location_kind: "meet", location_value: "https://meet.google.com/xyz-abcd", rules: everyDay, min_notice_h: 0,
+    theme: { preset: "nadir", title: "Échange de 15 min avec Nadir", chooser: true } });
+  assert.equal(made.status, 201);
+  const page = await (await fetch(`${srv.base}/rdv/choix`)).text();
+  assert.match(page, /Pour quel projet souhaitez-vous ce rendez-vous/); assert.match(page, /data-p="nadir"/);
+  for (const k of ["locio", "fundroad", "searchtide", "amens", "nadir"]) assert.match(page, new RegExp(`html\\[data-p="${k}"\\]\\{`));
+  assert.ok(!page.includes("agents IA installés"), "textes de présentation masqués tant qu'ils ne sont pas validés");
+  const deep = await (await fetch(`${srv.base}/rdv/choix?projet=fundroad`)).text();
+  assert.match(deep, /<html lang="fr" data-p="fundroad">/); assert.match(deep, /<div id="pick">/);
+  assert.match(await (await fetch(`${srv.base}/rdv/choix?projet=inconnu`)).text(), /data-p="nadir"/, "projet inconnu : thème par défaut");
+
+  const now = Date.now();
+  const { slots } = await (await fetch(`${srv.base}/rdv/choix/slots?from=${now}&to=${now + 3 * 864e5}`)).json() as { slots: number[] };
+  const post = (b: unknown) => fetch(`${srv.base}/rdv/choix/book`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+  assert.equal((await post({ start: slots[0], name: "Léa Martin", email: "lea@exemple.fr", phone: "0600000000", company: "Atelier Demain", project: "locio", message: "Bonjour" })).status, 201);
+  assert.equal((await post({ start: slots[1], name: "Max", email: "max@exemple.fr", project: "projet-inventé" })).status, 201);
+  const list = await (await admin("/api/rdv/bookings?when=upcoming")).json() as any[];
+  const lea = list.find((b) => b.email === "lea@exemple.fr"), max = list.find((b) => b.email === "max@exemple.fr");
+  assert.equal(lea.project_key, "locio"); assert.equal(lea.company, "Atelier Demain"); assert.equal(lea.project_name, "Locio"); assert.ok(lea.project_id);
+  assert.equal(max.project_key, null, "clé inconnue ignorée");
+  const byProject = await (await admin(`/api/rdv/bookings?project=${lea.project_id}&when=upcoming`)).json() as any[];
+  assert.deepEqual(byProject.map((b) => b.email), ["lea@exemple.fr"]);
+  const feedUrl = ((await (await admin("/api/rdv")).json()) as any).feed_url as string;
+  const feed = await (await fetch(srv.base + feedUrl.replace(/^https?:\/\/[^/]+/, ""))).text();
+  assert.match(feed, /SUMMARY:\[PRO\] Locio : Léa Martin/); assert.match(feed, /Entreprise : Atelier Demain/); assert.match(feed, /Tél. : 0600000000/);
+});
