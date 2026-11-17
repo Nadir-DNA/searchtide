@@ -120,6 +120,8 @@ if (generatedPassword?.created) console.log(`[Searchtide] Mot de passe administr
 
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const tracker = readFileSync(new URL("./tracker.js", import.meta.url), "utf8");
+// Mesure exemptée de consentement : script chargé pour tous, sans cookie ni stockage.
+const trackerExempt = readFileSync(new URL("./tracker-exempt.js", import.meta.url), "utf8");
 // Version du paquet : affichage et /healthz (la surveillance ne teste que `ok`).
 const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string;
 
@@ -160,7 +162,11 @@ app.use("/api/*", async (c, next) => {
 });
 
 // ── Collecte publique (appelée depuis les sites suivis) ──
-app.get("/script.js", (c) => c.body(tracker, 200, {
+// ?exempt=1 sert la mesure exemptée sous le chemin déjà autorisé par Cloudflare Access (/script.js).
+app.get("/script.js", (c) => c.body(c.req.query("exempt") === "1" ? trackerExempt : tracker, 200, {
+  "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "public, max-age=3600",
+}));
+app.get("/script-exempt.js", (c) => c.body(trackerExempt, 200, {
   "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "public, max-age=3600",
 }));
 app.options("/api/collect", (c) => c.body(null, 204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type" }));

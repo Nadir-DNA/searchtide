@@ -20,6 +20,9 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-}
       # Derrière le tunnel Cloudflare : TRUST_PROXY=cloudflare dans .env (sinon l'adresse TCP est utilisée).
       TRUST_PROXY: ${TRUST_PROXY:-}
+      # Mesure exemptée (17/11) : IP et user-agents internes, jamais comptés comme trafic réel.
+      TRAFFIC_EXCLUDED_IPS: ${TRAFFIC_EXCLUDED_IPS:-}
+      TRAFFIC_EXCLUDED_UAS: ${TRAFFIC_EXCLUDED_UAS:-OpenBot,headless,Playwright,puppeteer}
     volumes:
       - searchtide_data:/data
       # Clé Google (optionnelle) : la monter dans un docker-compose.override.yml, voir le README

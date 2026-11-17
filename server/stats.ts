@@ -1,4 +1,5 @@
 import { db, localDay } from "./db.ts";
+import { excludedHits } from "./collect.ts";
 
 export type Range = { from: string; to: string }; // AAAA-MM-JJ inclus
 
@@ -40,6 +41,11 @@ export function trafficStats(siteId: string, r: Range) {
       WHERE site_id = ? AND day BETWEEN ? AND ? AND channel = 'ai' GROUP BY referrer ORDER BY visitors DESC`, siteId, r.from, r.to),
     events: all(`SELECT name AS key, COUNT(*) AS count FROM events WHERE site_id = ? AND day BETWEEN ? AND ?
       AND type = 'event' GROUP BY name ORDER BY count DESC LIMIT 20`, siteId, r.from, r.to),
+    // Séparation demandée : visites mesurées sans consentement (toutes les visites) et pixel consenti.
+    measures: all(`SELECT measure AS key, COUNT(DISTINCT visitor || day) AS visitors, COUNT(*) AS pageviews
+      FROM events WHERE site_id = ? AND day BETWEEN ? AND ? AND type = 'pageview' GROUP BY measure ORDER BY measure`, siteId, r.from, r.to),
+    // Visites internes et de test : jamais dans les totaux ci-dessus, comptées ici pour contrôle.
+    excluded: excludedHits(siteId, r.from, r.to),
   };
 }
 
