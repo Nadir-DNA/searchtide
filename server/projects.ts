@@ -316,6 +316,16 @@ function formulaView(ind: Row, r: Range): ReturnType<typeof plainView> {
 }
 
 // ── Lecture : valeur sur la période, période précédente et série pour les courbes ──
+/**
+ * Métriques de niveau : un relevé daté qu'on lit au dernier état connu (LCP, CLS, scores, note, installations actives).
+ * Additionner six LCP ne donne pas un LCP : ces indicateurs restent des niveaux même s'ils ont été créés « par jour ».
+ */
+const LEVEL_METRICS = new Set(["pagespeed:performance", "pagespeed:seo", "pagespeed:lcp", "pagespeed:cls", "play:rating", "play:active_installs"]);
+const isLevel = (ind: Row) => ind.mode !== "daily" || LEVEL_METRICS.has(`${ind.source}:${ind.config?.metric ?? ""}`);
+// Les relevés PageSpeed et les niveaux Play enregistrés « par jour » repassent en niveau : la somme des jours n'a pas de sens.
+migrate("2026-11-18-pagespeed-niveau", `UPDATE indicators SET mode = 'total' WHERE mode = 'daily'
+  AND (source = 'pagespeed' OR (source = 'play' AND json_extract(config, '$.metric') IN ('rating', 'active_installs')))`);
+
 export function indicatorView(ind: Row, r: Range): ReturnType<typeof plainView> {
   return ind.source === "formula" ? formulaView(ind, r) : plainView(ind, r);
 }
@@ -326,7 +336,7 @@ function plainView(ind: Row, r: Range) {
     : Object.fromEntries((db.prepare("SELECT day, value FROM metrics WHERE indicator_id = ? AND day BETWEEN ? AND ?").all(ind.id, span.from, span.to) as Row[]).map((x) => [x.day, x.value]));
   const series = days(r).map((d) => ({ day: d, value: stored[d] ?? null }));
   let value: number | null, before: number | null;
-  if (ind.mode === "daily") {
+  if (!isLevel(ind)) {
     const sum = (rr: Range) => { const v = days(rr).map((d) => stored[d]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
     value = sum(r); before = sum(p);
   } else {
@@ -348,12 +358,12 @@ export function goalProgress(ind: Row, now = new Date()) {
   const total = ind.goal_period === "week" ? 7 : new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 0)).getUTCDate();
   const elapsed = Math.round((t - Date.parse(from)) / 86400000) + 1;
   let done: number;
-  if (ind.mode === "daily") {
+  if (!isLevel(ind)) {
     const stored = ind.source === "site" ? siteSeries(ind.config, { from, to: today })
       : Object.fromEntries((db.prepare("SELECT day, value FROM metrics WHERE indicator_id = ? AND day BETWEEN ? AND ?").all(ind.id, from, today) as Row[]).map((x) => [x.day, x.value]));
     done = Object.values(stored).reduce((a: number, b) => a + Number(b), 0);
   } else done = (db.prepare("SELECT value FROM metrics WHERE indicator_id = ? ORDER BY day DESC LIMIT 1").get(ind.id) as Row | undefined)?.value ?? 0;
-  const projection = ind.mode === "daily" ? (done / elapsed) * total : done;
+  const projection = isLevel(ind) ? done : (done / elapsed) * total;
   return { target: ind.goal, period: ind.goal_period, from, done, projection: Math.round(projection * 100) / 100, pct: Math.round((done / ind.goal) * 1000) / 10, elapsed, total };
 }
 
