@@ -5,6 +5,7 @@ import { ErrorLine, Header, KpiSkeleton, useData } from "./App";
 import { columnTotal } from "./portefeuille-total";
 import { target } from "./portfolio";
 import { TodayCard, type TodayItem } from "./today";
+import { AccueilBoard } from "./accueil";
 import { formatMeasure, GRID, HEADLINE, SOURCE_HINT, type Column, type Measure } from "./measures";
 import { Button, Delta, EmptyBox, Pill, fmt } from "./ui";
 
@@ -49,7 +50,7 @@ function Tile({ label, value, delta, small = false }: { label: string; value: st
   );
 }
 
-export function WallView({ days, go }: { days: number; go: Go }) {
+export function WallView({ days, go, crm = false, rdv = false }: { days: number; go: Go; crm?: boolean; rdv?: boolean }) {
   const { data, error, reload } = useData<Data>(`/api/portfolio?days=${days}`);
   const { data: today } = useData<TodayItem[]>("/api/today");
   const { data: fresh } = useData<Fresh[]>("/api/freshness");
@@ -65,7 +66,7 @@ export function WallView({ days, go }: { days: number; go: Go }) {
       const now = columnTotal(col.kind, vals);
       const before = columnTotal(col.kind, vals.map((m) => ({ value: m.previous, unit: m.unit })));
       return [{ col, now, before }];
-    }).slice(0, 6);
+    });
   }, [data, projects]);
 
   if (error) return <ErrorLine error={error} retry={reload} />;
@@ -76,7 +77,7 @@ export function WallView({ days, go }: { days: number; go: Go }) {
 
   return (
     <>
-      <Header title="Vos projets" days={days} go={go}
+      <Header title="Accueil" days={days} go={go}
         sub={
           <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <span>{projects.length} projet{projects.length > 1 ? "s" : ""} · {days} derniers jours</span>
@@ -93,18 +94,9 @@ export function WallView({ days, go }: { days: number; go: Go }) {
         <EmptyBox>Aucun projet pour l'instant. <button type="button" onClick={() => go({ view: "newproject" })} className="text-ink underline">Créer le premier</button></EmptyBox>
       ) : (
         <div className="space-y-6">
-          {totals.length > 0 && (
-            <section aria-label="Total du portefeuille">
-              <div className="overflow-hidden rounded-2xl border border-border"><div className="-mr-px -mb-px grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-                {totals.map(({ col, now, before }) => (
-                  <Tile key={col.key} label={col.label}
-                    value={now.mixed ? "Devises mélangées" : now.value == null ? "—" : formatMeasure({ value: now.value, previous: null, unit: now.unit }, col.kind)}
-                    delta={now.mixed ? null : <Delta now={now.value} before={before.value} lowerIsBetter={col.lowerIsBetter} />} />
-                ))}
-              </div></div>
-            </section>
-          )}
+          <AccueilBoard days={days} go={go} totals={totals} projects={projects} crm={crm} rdv={rdv} aside={<TodayCard go={go} />} />
 
+          <h2 className="pt-2 text-sm text-muted">Vos projets</h2>
           <section aria-label="Projets" className="grid gap-5 md:grid-cols-[repeat(auto-fit,minmax(min(100%,440px),1fr))]">
             {projects.map((p) => {
               const st = STATUS[p.health?.tone ?? "none"];
@@ -165,7 +157,7 @@ export function WallView({ days, go }: { days: number; go: Go }) {
             })}
           </section>
 
-          <TodayCard go={go} />
+          {rdv && <TodayCard go={go} />}
         </div>
       )}
     </>

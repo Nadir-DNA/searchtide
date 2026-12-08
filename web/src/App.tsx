@@ -339,10 +339,10 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           : q.view === "newproject" ? <ManageProject project={null} onClose={() => go(home)} onSaved={(p) => { loadProjects(); if (p) go({ ...home, view: "project", id: p.id }); }} />
           : q.view === "add" ? <AddSite onAdded={(s) => { load(); go({ site: s.domain, tab: "setup", view: undefined }); }} />
           : site ? <SiteView key={site.id} site={site} me={me} days={days} tab={q.tab ?? "traffic"} go={go} onChange={load} />
-          : q.view === "page" ? (me.demo ? <Overview days={days} demo={me.demo} go={go} /> : <HomeView dash={dash} days={days} go={go} demo={false} sites={sites ?? []} projects={projects} selected={q.id ?? ""} onNewPage={askPage} />)
+          : q.view === "page" ? (me.demo ? <Overview days={days} demo={me.demo} go={go} /> : <HomeView dash={dash} days={days} go={go} demo={false} sites={sites ?? []} projects={projects} selected={q.id ?? ""} onNewPage={askPage} crm={crmOn} rdv={rdvOn} />)
           : !sites.length && !projects.length && !me.demo && !localStorage.getItem(SKIP_KEY) ? <Onboarding go={go} />
           : me.demo ? <Overview days={days} demo={me.demo} go={go} />
-          : <HomeView dash={dash} days={days} go={go} demo={false} sites={sites ?? []} projects={projects} selected="mur" onNewPage={askPage} />}
+          : <HomeView dash={dash} days={days} go={go} demo={false} sites={sites ?? []} projects={projects} selected="mur" onNewPage={askPage} crm={crmOn} rdv={rdvOn} />}
         </Suspense>
         </ErrorBoundary>
       </main>
