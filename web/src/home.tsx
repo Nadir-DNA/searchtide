@@ -7,9 +7,9 @@ import type { Site } from "./api";
 type Go = (n: Record<string, string | undefined>) => void;
 type Project = { id: string; name: string; sites: string[] };
 
-export function HomeView({ dash, days, go, demo, sites, projects, selected, onNewPage }: {
+export function HomeView({ dash, days, go, demo, sites, projects, selected, onNewPage, crm = false, rdv = false }: {
   dash: Dashboards | null; days: number; go: Go; demo: boolean; sites: Site[]; projects: Project[];
-  selected?: string; onNewPage?: () => void;
+  selected?: string; onNewPage?: () => void; crm?: boolean; rdv?: boolean;
 }) {
   const pages = dash?.dashboards ?? [];
   const tab = selected === "mur" || selected === undefined ? "mur" : pages.some((p) => p.id === selected) ? selected : (selected === "" ? pages[0]?.id ?? "mur" : "mur");
@@ -29,7 +29,7 @@ export function HomeView({ dash, days, go, demo, sites, projects, selected, onNe
         </div>
       </div>
 
-      {current ? (dash ? <DashboardView key={current.id} dash={current} catalog={dash.catalog} sizes={dash.sizes} days={days} go={go} onChanged={() => {}} /> : null) : <WallView days={days} go={go} />}
+      {current ? (dash ? <DashboardView key={current.id} dash={current} catalog={dash.catalog} sizes={dash.sizes} days={days} go={go} onChanged={() => {}} /> : null) : <WallView days={days} go={go} crm={crm && !demo} rdv={rdv && !demo} />}
 
       <div className="mt-6">
         <Card title="Sites sans projet">

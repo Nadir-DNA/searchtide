@@ -48,8 +48,13 @@ export function freshness(now = Date.now()): FreshItem[] {
       let last: string | null = null;
       try {
         if (ind.source === "site") {
-          const cfg = JSON.parse(ind.config) as { domain?: string };
-          last = (db.prepare("SELECT MAX(day) AS d FROM events WHERE day IS NOT NULL AND site_id = (SELECT id FROM sites WHERE domain = ?)").get(cfg.domain ?? "") as { d: string | null } | undefined)?.d ?? null;
+          const cfg = JSON.parse(ind.config) as { domain?: string; metric?: string };
+          const sid = (db.prepare("SELECT id FROM sites WHERE domain = ?").get(cfg.domain ?? "") as { id: string } | undefined)?.id;
+          // Clics et impressions viennent de Search Console, pas des visites : sans ça, ces indicateurs
+          // paraissaient périmés même quand Google remontait des données.
+          last = cfg.metric === "clicks" || cfg.metric === "impressions"
+            ? ((db.prepare("SELECT MAX(day) AS d FROM gsc_rows WHERE site_id = ? AND query = '' AND page = ''").get(sid ?? "") as { d: string | null } | undefined)?.d ?? null)
+            : ((db.prepare("SELECT MAX(day) AS d FROM events WHERE day IS NOT NULL AND site_id = ?").get(sid ?? "") as { d: string | null } | undefined)?.d ?? null);
         } else {
           last = (db.prepare("SELECT MAX(day) AS d FROM metrics WHERE indicator_id = ?").get(ind.id) as { d: string | null } | undefined)?.d ?? null;
         }

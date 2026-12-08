@@ -1,13 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { db } from "./db.ts";
-import { channelOf, collect, parseUA, refusals } from "./collect.ts";
+import { channelOf, collect, excludedHits, isInternal, parseUA, refusals } from "./collect.ts";
 import { strikingDistance, trafficStats } from "./stats.ts";
 
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1";
 db.prepare("INSERT INTO sites (id, domain, name, gsc_property, created_at) VALUES ('s1', 'exemple.com', 'Exemple', NULL, 0)").run();
 db.prepare("INSERT INTO sites (id, domain, name, gsc_property, created_at) VALUES ('s2', 'last-hit.test', 'Last hit', NULL, 0)").run();
 db.prepare("INSERT INTO sites (id, domain, name, gsc_property, created_at) VALUES ('s3', 'limite.test', 'Limite', NULL, 0)").run();
+db.prepare("INSERT INTO sites (id, domain, name, gsc_property, created_at) VALUES ('s4', 'mesure.test', 'Mesure', NULL, 0)").run();
+db.prepare("INSERT INTO sites (id, domain, name, gsc_property, created_at) VALUES ('s5', 'interne.test', 'Interne', NULL, 0)").run();
 
 test("canaux", () => {
   assert.equal(channelOf(null, null), "direct");
@@ -92,4 +94,52 @@ test("jour civil à l'heure de Paris", async () => {
   const { localDay } = await import("./db.ts");
   assert.equal(localDay(Date.parse("2026-11-08T23:30:00Z")), "2026-11-09"); // 0 h 30 à Paris
   assert.equal(localDay(Date.parse("2026-07-01T21:59:00Z")), "2026-07-01"); // 23 h 59 en été
+});
+
+test("mesure exemptée : page vue comptée, étiquetée, pixel consenti non doublé", () => {
+  const t = Date.parse("2026-11-04T10:00:00Z");
+  assert.equal(collect({ site: "mesure.test", url: "https://mesure.test/a", measure: "exempt" }, "5.5.5.5", UA, "FR", t), true);
+  // même page envoyée ensuite par le pixel consenti : ignorée, pas de double page vue
+  assert.equal(collect({ site: "mesure.test", url: "https://mesure.test/a" }, "5.5.5.5", UA, "FR", t + 500), true);
+  // un événement consenti reste enregistré et étiqueté
+  assert.equal(collect({ site: "mesure.test", url: "https://mesure.test/a", name: "inscription" }, "5.5.5.5", UA, "FR", t + 900), true);
+  const s = trafficStats("s5", { from: "2026-11-04", to: "2026-11-04" });
+  assert.equal(s.totals.pageviews, 0, "le site de test n'a rien reçu");
+  const m = trafficStats("s4", { from: "2026-11-04", to: "2026-11-04" });
+  assert.deepEqual(m.totals, { visitors: 1, pageviews: 1, ai: 0 });
+  assert.deepEqual(m.measures.map((r) => [r.key, r.pageviews]), [["exempt", 1]], "les pages vues portent l'étiquette exemptée");
+  const rows = db.prepare("SELECT type, measure FROM events WHERE site_id = 's4' ORDER BY id").all() as { type: string; measure: string }[];
+  assert.deepEqual(JSON.parse(JSON.stringify(rows)), [{ type: "pageview", measure: "exempt" }, { type: "event", measure: "consent" }]);
+});
+
+test("visites internes : jamais dans le trafic, trace gardée à part", () => {
+  const before = process.env.TRAFFIC_EXCLUDED_IPS;
+  process.env.TRAFFIC_EXCLUDED_IPS = "203.0.113.7,2001:db8:1:2:";
+  try {
+    const t = Date.parse("2026-11-05T10:00:00Z");
+    assert.equal(isInternal("203.0.113.7", UA), true);
+    assert.equal(isInternal("2001:db8:1:2:aaaa::1", UA), true, "préfixe IPv6 de la box");
+    assert.equal(isInternal("198.51.100.2", "Mozilla/5.0 (X11; Linux x86_64) OpenBot/1.0"), true, "outil de test reconnu");
+    assert.equal(isInternal("198.51.100.2", UA), false);
+    assert.equal(collect({ site: "interne.test", url: "https://interne.test/" }, "203.0.113.7", UA, "FR", t), false, "visite interne écartée");
+    assert.equal(collect({ site: "interne.test", url: "https://interne.test/" }, "198.51.100.2", UA, "FR", t), true);
+    const s = trafficStats("s5", { from: "2026-11-05", to: "2026-11-05" });
+    assert.deepEqual(s.totals, { visitors: 1, pageviews: 1, ai: 0 });
+    assert.deepEqual(JSON.parse(JSON.stringify(s.excluded)), [{ day: "2026-11-05", reason: "interne ou test", count: 1 }]);
+    const types = db.prepare("SELECT type FROM events WHERE site_id = 's5'").all() as { type: string }[];
+    assert.deepEqual(types.map((r) => r.type), ["pageview"], "aucune ligne interne dans events");
+    assert.equal(excludedHits("s5", "2026-11-05", "2026-11-05").length, 1);
+    assert.equal((db.prepare("SELECT last_hit FROM sites WHERE id = 's5'").get() as { last_hit: number | null }).last_hit, t, "seule la visite réelle met à jour last_hit");
+  } finally {
+    if (before === undefined) delete process.env.TRAFFIC_EXCLUDED_IPS; else process.env.TRAFFIC_EXCLUDED_IPS = before;
+  }
+});
+
+test("script exempté : aucun cookie, aucun stockage", async () => {
+  const { readFileSync } = await import("node:fs");
+  const js = readFileSync(new URL("./tracker-exempt.js", import.meta.url), "utf8");
+  const code = js.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  for (const interdit of ["document.cookie", "localStorage", "sessionStorage", "indexedDB", "navigator.userAgent", "credentials: \"include\""])
+    assert.equal(code.includes(interdit), false, `le script exempté ne doit pas utiliser ${interdit}`);
+  assert.ok(js.includes('measure: "exempt"'), "la mesure est étiquetée exemptée");
 });

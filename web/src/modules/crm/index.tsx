@@ -35,7 +35,7 @@ export function PipelineCard({ go, title = "Pipeline commercial" }: { go: Go; ti
 
 // ── CRM ──
 export function CrmView({ tab, go, q }: { tab: string; go: Go; q: Record<string, string> }) {
-  const [open, setOpen] = useState<string | "new" | null>(null);
+  const [open, setOpen] = useState<string | "new" | null>(q.contact ?? null); // ?contact= : fiche ouverte depuis l'accueil
   const [importing, setImporting] = useState(false);
   const [version, setVersion] = useState(0);
   const refresh = () => setVersion((v) => v + 1);
